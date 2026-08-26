@@ -7272,3 +7272,71 @@ Final Settings + Shell Stability
     padding: 24px;
   }
 }
+
+/* ═══════════════════════════════════════════════════════════════
+   Header action row must never overflow its column
+   ═══════════════════════════════════════════════════════════════
+
+   The search box carried three competing width declarations (230px,
+   then clamp(260px, 29vw, 330px) !important, then 412px !important).
+   The last one won, so at the default 1100px window the header needed
+   832px inside a 797px column and pushed "New Prompt" past the right
+   edge, where it was clipped.
+
+   The earlier guardrail keys off `max-width: 720px`, but the viewport
+   is not the constraint -- the main column is, and it is roughly
+   280px narrower than the window whenever the sidebar is open. So the
+   row is made shrinkable instead of being pinned to a fixed width.
+
+   Flex items default to `min-width: auto`, which refuses to shrink
+   below the input's intrinsic size, so min-width: 0 is required for
+   any of this to take effect.
+   ═══════════════════════════════════════════════════════════════ */
+
+.main-header {
+  min-width: 0;
+}
+
+.main-header-left {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+/* The folder title is the only part of the left group that can give up
+   space, so it truncates rather than pushing the action row outwards. */
+.folder-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.main-header-right {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.search-box {
+  width: clamp(150px, 26vw, 330px) !important;
+  min-width: 0 !important;
+  flex: 1 1 auto !important;
+}
+
+/* The action button keeps its full label at every supported width. */
+.main-header-right .btn-primary {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.main-header-right .sort-dropdown {
+  flex: 0 0 auto;
+}
+
+/* The 850px query gives the search box `order: 3` to drop it onto its own
+   row. `order` only reorders within `.main-header-right`, though, so the
+   search box landed after the sort and action buttons and the row read
+   "sort / New Prompt / Search". The row shrinks now, so the reorder is not
+   needed and DOM order is restored. */
+.main-header-right .search-box {
+  order: 0 !important;
+}
