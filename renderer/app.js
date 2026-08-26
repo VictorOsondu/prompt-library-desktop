@@ -333,6 +333,20 @@ window.addEventListener('app-error', (event) => {
     showToast(event.detail || 'Something went wrong. Please try again.');
 });
 
+// Roughly half the calls into the backend are not individually guarded, and a
+// Tauri command that returns Err rejects its promise. Without this the failure
+// was invisible: the state assignment never happened, the re-render never ran,
+// and the user saw the action quietly do nothing. Commands reject with the
+// message string the backend chose, which is already written for users.
+window.addEventListener('unhandledrejection', (event) => {
+    const reason = event.reason;
+    const message = typeof reason === 'string'
+        ? reason
+        : (reason && reason.message) || 'Something went wrong. Please try again.';
+    showToast(message);
+    // Left unprevented so the original rejection still reaches the console.
+});
+
 function escapeCssUrl(url) {
     return String(url || '').replace(/"/g, '\\"');
 }
