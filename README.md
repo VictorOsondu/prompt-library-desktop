@@ -5,16 +5,35 @@
 <h1 align="center">Prompt Library Desktop</h1>
 
 <p align="center">
-  A private, offline-first desktop app for saving, organizing, and reusing AI prompts.<br/>
+  An offline-first desktop app to save, organize, and reuse your AI prompts.<br/>
+  A local prompt manager for ChatGPT, Claude, and any other LLM &mdash; no account,
+  no cloud, no telemetry.<br/>
   Built with <a href="https://v2.tauri.app">Tauri v2</a>, Rust, and vanilla JavaScript.
 </p>
 
 <p align="center">
+  <img src="https://github.com/VictorOsondu/prompt-library-desktop/actions/workflows/ci.yml/badge.svg" alt="CI" />
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-blue?style=flat-square" alt="Platform" />
   <img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="License" />
 </p>
 
-> **Development status:** the next release is being prepared. Official signed installers are not available yet.
+> **Installers are not code-signed yet.** macOS reports the app as unidentified
+> (right-click → Open to bypass) and Windows SmartScreen warns on first run
+> (More info → Run anyway). Signing certificates are on the roadmap. If you would
+> rather not bypass those prompts, build from source — the instructions below are
+> the whole story.
+
+---
+
+## Privacy
+
+Prompt Library Desktop makes **no network requests**. There is no account, no
+sync, no telemetry, and no analytics. Your prompts, folders, and attachments live
+in a local SQLite database on your own device, and backups stay there unless you
+copy them somewhere else.
+
+The library is not encrypted at rest, so anything running as your user account
+can read it. See [SECURITY.md](SECURITY.md) for the full threat model.
 
 ---
 
@@ -63,12 +82,18 @@ On Windows, install [Visual Studio Build Tools](https://visualstudio.microsoft.c
 Then:
 
 ```bash
-git clone <repository-url>
+git clone https://github.com/VictorOsondu/prompt-library-desktop.git
 cd prompt-library-desktop
-npm install
 npm run dev      # run in dev mode
 npm run build    # produce a release installer
 ```
+
+There is no `npm install` step — the app has no npm dependencies. Node is used
+only for the test runner and the check scripts.
+
+**The first build takes ten minutes or more**, because Tauri compiles a large
+dependency tree from source and `cargo install tauri-cli` is itself a full build.
+It is not hung. Later builds take seconds.
 
 Installers are generated here:
 
@@ -132,28 +157,35 @@ C:\Users\<your-user>\AppData\Local\Prompt Library\prompt-library.exe
 ## Project structure
 
 ```
-prompt-library/
-├── renderer/            # Frontend (HTML, CSS, JS)
+prompt-library-desktop/
+├── renderer/              # Frontend (HTML, CSS, JS) — no framework, no build step
 │   ├── index.html
 │   ├── styles.css
 │   ├── app.js
-│   ├── onboarding.js
-│   ├── templates.js
+│   ├── escape.js          # HTML escaping, tested
+│   ├── onboarding.js      # First-run and editor copy, tested
+│   ├── templates.js       # {{variable}} parsing and filling, tested
 │   ├── quicksave.html
-│   └── quicksave.js
-├── src-tauri/           # Rust backend
-│   ├── src/lib.rs       # App state, commands, windows, and tray
-│   ├── src/storage.rs   # SQLite, backups, restore, and recovery
+│   ├── quicksave.js
+│   └── fonts/             # Inter, bundled locally so the app stays offline
+├── src-tauri/             # Rust backend
+│   ├── src/lib.rs         # App state, commands, windows, and tray
+│   ├── src/storage.rs     # SQLite, backups, restore, and recovery
 │   ├── src/attachments.rs # Image validation and safe local storage
-│   ├── src/main.rs      # Entry point
-│   ├── tauri.conf.json  # App config
-│   ├── capabilities/    # Permission definitions
+│   ├── src/main.rs        # Entry point
+│   ├── tauri.conf.json    # App config
+│   ├── capabilities/      # Permission definitions
 │   └── Cargo.toml
+├── scripts/               # Check scripts run by npm run check
+├── .github/workflows/     # CI and release
 ├── package.json
-├── AGENTS.md            # Coding-agent operating instructions
-├── MEMORY.md            # Durable decisions and architecture context
+├── AGENTS.md              # Coding-agent operating instructions
+├── MEMORY.md              # Durable decisions and architecture context
+├── CONTRIBUTING.md
+├── SECURITY.md
 ├── ROADMAP.md
 ├── LICENSE
+├── NOTICE
 └── README.md
 ```
 
@@ -194,12 +226,17 @@ only when a listed outcome is genuinely complete.
 
 ## Contributing
 
-1. Fork the repo
-2. Create a branch (`git checkout -b feature/your-feature`)
-3. Commit (`git commit -m 'add your feature'`)
-4. Push (`git push origin feature/your-feature`)
-5. Open a PR
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, the checks to run before
+opening a pull request, and how frontend logic gets tested without a framework.
+
+Security issues go through [SECURITY.md](SECURITY.md), not the public issue
+tracker. Participation is covered by the
+[Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## License
 
 MIT — see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+This project builds on [prompt-library](https://github.com/Leonxlnx/prompt-library)
+by Leon Lin, also MIT licensed. [Inter](https://rsms.me/inter/) is bundled under
+the [SIL Open Font License 1.1](renderer/fonts/OFL.txt).
