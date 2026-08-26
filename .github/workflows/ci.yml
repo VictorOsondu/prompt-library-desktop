@@ -30,8 +30,33 @@ jobs:
       - name: Rust formatting
         run: cargo fmt --check --manifest-path src-tauri/Cargo.toml
 
-      - name: Frontend syntax
-        run: npm run check --if-present
+      - name: Frontend syntax and CSS conflicts
+        run: npm run check
+
+  layout:
+    name: Window layout
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      # Installed for this job only. Keeping Playwright out of package.json is
+      # what lets the app itself build and run with no npm dependencies.
+      - name: Install Playwright
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+
+      # Renders the real window chrome and asserts it fits its own column from
+      # the 800px minimum up. The header once overflowed by 35px at the default
+      # size with every other check passing, because nothing rendered the page.
+      - name: Layout does not overflow
+        run: npm run check:layout
 
   test:
     name: Tests · ${{ matrix.platform }}

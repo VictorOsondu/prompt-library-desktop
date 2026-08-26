@@ -466,7 +466,9 @@ body {
 /* Search */
 .search-box {
   position: relative;
-  width: 230px;
+  /* Shrinks with the column. See "Header action row" at the end of this file
+     for why this must not be a fixed width. */
+  width: clamp(150px, 26vw, 330px);
 }
 
 .search-icon {
@@ -4420,9 +4422,6 @@ body::before {
   color: #3d78b2 !important;
 }
 
-.search-box {
-  width: clamp(260px, 29vw, 330px) !important;
-}
 
 .search-input,
 .form-input,
@@ -6053,9 +6052,6 @@ body.has-workspace-image .main-content {
   align-self: center !important;
 }
 
-.search-box {
-  width: 412px !important;
-}
 
 .search-input {
   background: rgba(7, 15, 28, 0.38) !important;
@@ -7317,9 +7313,8 @@ Final Settings + Shell Stability
 }
 
 .search-box {
-  width: clamp(150px, 26vw, 330px) !important;
-  min-width: 0 !important;
-  flex: 1 1 auto !important;
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 /* The action button keeps its full label at every supported width. */
