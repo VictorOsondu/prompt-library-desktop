@@ -35,7 +35,7 @@ file.
 - [ ] Convert the frontend to modular TypeScript
 - [ ] Replace the accumulated stylesheet overrides with component-level CSS
 - [ ] Add unit, integration, accessibility, and installer smoke tests
-- [ ] Bundle fonts and remove required third-party network requests
+- [x] Bundle fonts and remove required third-party network requests
 - [x] Remove inline-script allowances from the content security policy
 - [ ] Add dependency and supply-chain auditing
 

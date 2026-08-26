@@ -108,9 +108,23 @@ variable resolution currently belongs only to main-window copy actions.
 - Renderer capabilities are intentionally narrow; there is no generic renderer
   shell or filesystem permission.
 - Asset-protocol access is scoped to application attachment files.
-- CSP currently allows local scripts and limits images to local asset/data/blob
-  sources. Google-hosted font CSS/font requests are still allowed; bundling the
-  font and removing this network dependency remains planned.
+- CSP allows local scripts and limits images to local asset/data/blob sources.
+  Inter is bundled in `renderer/fonts/`, and the Google font hosts have been
+  removed from the CSP, so the app makes no network requests at all. The
+  offline-first claim is now literally true; do not reintroduce a remote asset
+  without changing that claim everywhere it appears.
+- Values that reach the renderer inside HTML attributes are escaped through
+  `renderer/escape.js`. The obvious DOM implementation of escaping (assign
+  `textContent`, read back `innerHTML`) follows the serialization rules for text
+  nodes and never escapes quotes, so it is unsafe in attribute position; that
+  was a real injection path via a crafted backup archive. Restore additionally
+  rejects markup in identifiers and attachment names, and repairs cosmetic
+  values rather than failing a recoverable library.
+- Only one instance may run. Closing the window hides to the tray and autostart
+  can launch the app hidden, so a second launch would otherwise start a process
+  holding its own copy of the library, and saving rewrites every folder and
+  prompt from memory. `tauri-plugin-single-instance` is registered first, before
+  any state is built.
 - CSP still needs a later review alongside stylesheet modularization and removal
   of any remaining inline-style requirements.
 
@@ -118,9 +132,10 @@ variable resolution currently belongs only to main-window copy actions.
 
 As of this update, the normal suite contains:
 
-- 6 Node tests for onboarding and prompt-variable behavior.
-- 16 Rust tests covering SQLite initialization/migration, backup/restore,
-  integrity/recovery, and attachment validation/cleanup.
+- 11 Node tests for onboarding, prompt-variable behavior, and HTML escaping.
+- 17 Rust tests covering SQLite initialization/migration, backup/restore,
+  integrity/recovery, attachment validation/cleanup, and rejection of markup in
+  restored identifiers and attachment names.
 
 Expected clean handoff commands:
 
@@ -131,9 +146,19 @@ cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D w
 git diff --check
 ```
 
-CI runs formatting/frontend checks on Ubuntu and locked Rust tests on macOS and
-Windows. Installer smoke tests, accessibility automation, dependency auditing,
-and signed release verification are not implemented yet.
+`npm run check` also verifies that the version matches across `package.json`,
+`Cargo.toml`, and `tauri.conf.json`, and that no new conflicting layout
+declaration has been added to `styles.css`.
+
+`npm run check:layout` renders the window and asserts the chrome fits its column
+from the 800px minimum up. It needs Playwright, which is deliberately not a
+project dependency; CI installs it for that job alone so the app itself builds
+with no npm dependencies.
+
+CI runs the version/CSS/format/syntax checks and the layout check on Ubuntu, and
+locked Rust plus Node tests and clippy on macOS and Windows. Installer smoke
+tests, accessibility automation, dependency auditing, and signed release
+verification are not implemented yet.
 
 ## Known debt and next decision points
 
@@ -144,10 +169,21 @@ and signed release verification are not implemented yet.
 - Destructive actions do not yet offer undo.
 - Accessibility has improved but has not received a complete automated and
   manual screen-reader/keyboard audit.
-- Fonts are still loaded from Google, so first launch is not fully independent
-  of third-party network resources.
+- `styles.css` carries 57 selectors that declare the same layout property more
+  than once in the same context, where only source order decides the winner.
+  They are frozen in `renderer/styles.conflicts.json` so the check fails on new
+  ones; shrinking that baseline is the real fix and is worth doing while
+  modularizing the stylesheet.
+- `now_iso()` in `lib.rs` hand-rolls date arithmetic from epoch seconds. The
+  leap-year and month-rollover logic is correct, but it is 60 lines that a date
+  crate would replace, and it is UTC-only, so displayed timestamps are not local
+  time.
+- Saving rewrites every folder and prompt on each change. That is atomic and
+  correct, but it is O(library) work per save and will not scale to very large
+  libraries.
 - Official distribution still needs signing, notarization, checksums, an SBOM,
-  automatic updates, and clean-machine testing.
+  automatic updates, and clean-machine testing. Unsigned builds trigger Gatekeeper
+  and SmartScreen warnings, which is the most likely source of early bug reports.
 
 When one of these changes materially, update this file rather than appending a
 session log. Keep the memory concise, current, and decision-oriented.
