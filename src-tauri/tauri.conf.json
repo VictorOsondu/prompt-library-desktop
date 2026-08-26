@@ -1,6 +1,6 @@
 {
     "$schema": "https://raw.githubusercontent.com/tauri-apps/tauri/dev/crates/tauri-cli/schema.json",
-    "productName": "Prompt Library",
+    "productName": "Prompt Library Desktop",
     "version": "1.0.0",
     "identifier": "com.promptlibrary.desktop",
     "build": {
@@ -10,7 +10,7 @@
         "withGlobalTauri": true,
         "windows": [
             {
-                "title": "Prompt Library",
+                "title": "Prompt Library Desktop",
                 "label": "main",
                 "width": 1100,
                 "height": 750,
@@ -23,10 +23,10 @@
             }
         ],
         "security": {
-            "csp": "default-src 'self'; script-src 'self' 'unsafe-inline'; img-src 'self' asset: https://asset.localhost http://asset.localhost data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; connect-src ipc: http://ipc.localhost https://ipc.localhost",
+            "csp": "default-src 'self'; script-src 'self'; img-src 'self' asset: https://asset.localhost http://asset.localhost data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; connect-src ipc: http://ipc.localhost https://ipc.localhost",
             "assetProtocol": {
                 "enable": true,
-                "scope": ["**"]
+                "scope": ["$APPDATA/images/**"]
             }
         }
     },

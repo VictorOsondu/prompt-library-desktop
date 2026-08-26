@@ -21,7 +21,16 @@ async function invoke(cmd, args) {
     // Wait for Tauri to be ready (up to 2 seconds)
     for (let i = 0; i < 20; i++) {
         if (window.__TAURI__ && window.__TAURI__.core) {
-            return window.__TAURI__.core.invoke(cmd, args);
+            try {
+                return await window.__TAURI__.core.invoke(cmd, args);
+            } catch (error) {
+                const message = typeof error === 'string'
+                    ? error
+                    : (error?.message || 'Something went wrong. Please try again.');
+                console.error(`Command failed (${cmd}):`, error);
+                window.dispatchEvent(new CustomEvent('app-error', { detail: message }));
+                throw error;
+            }
         }
         await new Promise(resolve => setTimeout(resolve, 100));
     }
@@ -47,6 +56,13 @@ let activeFolderId = null;
 let editingPromptId = null;
 let contextFolderId = null;
 let modalImages = []; // { filename, dataUrl }
+let pendingModalAttachments = new Set();
+let pendingSettingsAttachments = new Set();
+let attachmentCleanupQueue = Promise.resolve();
+let emptyStateMode = 'first-run';
+let modalReturnFocus = null;
+let variableDialogResolve = null;
+let variableReturnFocus = null;
 let currentSort = 'newest';
 let appSettings = {
     theme: 'dark',
@@ -72,17 +88,35 @@ const $$ = (sel) => document.querySelectorAll(sel);
 const folderList = $('#folderList');
 const promptGrid = $('#promptGrid');
 const emptyState = $('#emptyState');
+const emptyStateEyebrow = $('#emptyStateEyebrow');
+const emptyStateTitle = $('#emptyStateTitle');
+const emptyStateDescription = $('#emptyStateDescription');
+const emptyStatePrimary = $('#emptyStatePrimary');
+const emptyStateSecondary = $('#emptyStateSecondary');
+const emptyStatePrivacy = $('#emptyStatePrivacy');
 const folderTitle = $('#folderTitle');
 const folderBadge = $('#folderBadge');
 const promptCount = $('#promptCount');
 const searchInput = $('#searchInput');
 const modalOverlay = $('#modalOverlay');
 const modalTitle = $('#modalTitle');
+const modalSubtitle = $('#modalSubtitle');
+const modalSaveBtn = $('#modalSave');
 const promptForm = $('#promptForm');
 const folderForm = $('#folderForm');
 const promptName = $('#promptName');
 const promptText = $('#promptText');
 const promptTags = $('#promptTags');
+const promptFormError = $('#promptFormError');
+const promptOptionsToggle = $('#promptOptionsToggle');
+const promptOptionsSummary = $('#promptOptionsSummary');
+const promptOptionalFields = $('#promptOptionalFields');
+const variableOverlay = $('#variableOverlay');
+const variableTitle = $('#variableTitle');
+const variableDescription = $('#variableDescription');
+const variableForm = $('#variableForm');
+const variableFields = $('#variableFields');
+const variableFormError = $('#variableFormError');
 const imagePreviewList = $('#imagePreviewList');
 const imageUploadZone = $('#imageUploadZone');
 const imageUploadBtn = $('#imageUploadBtn');
@@ -122,6 +156,16 @@ const bgVisibilityValue = $('#bgVisibilityValue');
 const accentColorPicker = $('#accentColorPicker');
 const accentColorValue = $('#accentColorValue');
 const accentColorChip = $('#accentColorChip');
+const backupLibraryBtn = $('#backupLibraryBtn');
+const restoreLibraryBtn = $('#restoreLibraryBtn');
+const libraryBackupStatus = $('#libraryBackupStatus');
+const libraryHealthStatus = $('#libraryHealthStatus');
+const checkLibraryHealthBtn = $('#checkLibraryHealthBtn');
+const recoveryOverlay = $('#recoveryOverlay');
+const recoveryDetail = $('#recoveryDetail');
+const recoverAutomaticBtn = $('#recoverAutomaticBtn');
+const recoverPortableBtn = $('#recoverPortableBtn');
+const startFreshBtn = $('#startFreshBtn');
 
 // ─── Helpers ───────────────────────────────────────────────────
 function escapeHtml(str) {
@@ -156,6 +200,142 @@ function showToast(message = 'Copied to clipboard!') {
     toast.classList.add('visible');
     setTimeout(() => toast.classList.remove('visible'), 2200);
 }
+
+function trapFocusWithin(container, event) {
+    const focusable = [...container.querySelectorAll(
+        'button:not([disabled]):not([hidden]), input:not([disabled]):not([hidden]), textarea:not([disabled]):not([hidden]), [tabindex]:not([tabindex="-1"])'
+    )].filter(element => element.offsetParent !== null);
+    if (!focusable.length) return;
+
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+    }
+}
+
+function closeVariableDialog(result = null) {
+    variableOverlay.classList.remove('active');
+    variableOverlay.setAttribute('aria-hidden', 'true');
+    variableOverlay.setAttribute('inert', '');
+    const resolve = variableDialogResolve;
+    variableDialogResolve = null;
+    if (resolve) resolve(result);
+    if (variableReturnFocus instanceof HTMLElement && document.contains(variableReturnFocus)) {
+        variableReturnFocus.focus();
+    }
+    variableReturnFocus = null;
+}
+
+function showVariableDialog(prompt, variables, returnFocus) {
+    if (variableDialogResolve) closeVariableDialog(null);
+    variableReturnFocus = returnFocus || document.activeElement;
+    variableTitle.textContent = `Complete “${prompt.name}”`;
+    variableDescription.textContent = variables.length === 1
+        ? 'Fill in this detail. It is used only for this copy and is not saved.'
+        : `Fill in these ${variables.length} details. They are used only for this copy and are not saved.`;
+    variableFormError.textContent = '';
+    variableFormError.classList.remove('visible');
+    variableFields.replaceChildren();
+
+    variables.forEach((variable, index) => {
+        const group = document.createElement('div');
+        group.className = 'variable-field';
+
+        const label = document.createElement('label');
+        const inputId = `variableInput${index}`;
+        const readableName = window.PromptLibraryTemplates.formatVariableLabel(variable.name);
+        label.className = 'form-label variable-field-label';
+        label.htmlFor = inputId;
+        label.textContent = readableName;
+
+        const textarea = document.createElement('textarea');
+        textarea.className = 'form-textarea variable-input';
+        textarea.id = inputId;
+        textarea.rows = 2;
+        textarea.maxLength = 50000;
+        textarea.dataset.variableKey = variable.key;
+        textarea.placeholder = `Enter ${readableName.toLocaleLowerCase()}`;
+        textarea.autocomplete = 'off';
+        textarea.setAttribute('aria-describedby', `${inputId}Token`);
+        textarea.addEventListener('input', () => {
+            textarea.removeAttribute('aria-invalid');
+            variableFormError.textContent = '';
+            variableFormError.classList.remove('visible');
+        });
+
+        const token = document.createElement('small');
+        token.className = 'variable-token';
+        token.id = `${inputId}Token`;
+        token.textContent = `Replaces {{${variable.name}}}`;
+
+        group.append(label, textarea, token);
+        variableFields.append(group);
+    });
+
+    variableOverlay.removeAttribute('inert');
+    variableOverlay.setAttribute('aria-hidden', 'false');
+    variableOverlay.classList.add('active');
+    setTimeout(() => variableFields.querySelector('.variable-input')?.focus(), 80);
+    return new Promise(resolve => {
+        variableDialogResolve = resolve;
+    });
+}
+
+async function copyPrompt(prompt, triggerElement) {
+    const variables = window.PromptLibraryTemplates.extractTemplateVariables(prompt.text);
+    if (variables.length > 50) {
+        showToast('This prompt has too many fill-in fields. Edit it to use 50 or fewer.');
+        return;
+    }
+
+    let text = prompt.text;
+    if (variables.length) {
+        const values = await showVariableDialog(prompt, variables, triggerElement);
+        if (!values) return;
+        text = window.PromptLibraryTemplates.fillTemplate(prompt.text, values);
+    }
+
+    const copied = await invoke('copy_to_clipboard', { text });
+    showToast(copied
+        ? (variables.length ? 'Completed prompt copied' : 'Copied to clipboard!')
+        : 'Could not copy to the clipboard');
+}
+
+function formatBytes(bytes) {
+    const value = Number(bytes) || 0;
+    if (value < 1024) return `${value} B`;
+    if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
+    return `${(value / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function totalPromptCount() {
+    return folders.reduce((total, folder) => total + (folder.prompts?.length || 0), 0);
+}
+
+function renderEmptyState(folderPromptCount, query) {
+    const model = window.PromptLibraryOnboarding.getEmptyStateModel({
+        folderPromptCount,
+        totalPromptCount: totalPromptCount(),
+        query,
+    });
+    emptyStateMode = model.mode;
+    emptyState.dataset.mode = model.mode;
+    emptyStateEyebrow.textContent = model.eyebrow;
+    emptyStateTitle.textContent = model.title;
+    emptyStateDescription.textContent = model.description;
+    emptyStatePrimary.textContent = model.primaryLabel;
+    emptyStateSecondary.hidden = !model.showRestore;
+    emptyStatePrivacy.hidden = !model.showPrivacy;
+}
+
+window.addEventListener('app-error', (event) => {
+    showToast(event.detail || 'Something went wrong. Please try again.');
+});
 
 function escapeCssUrl(url) {
     return String(url || '').replace(/"/g, '\\"');
@@ -390,9 +570,10 @@ async function hydrateSettings(settings) {
 // ─── Confirmation Dialog ───────────────────────────────────────
 let confirmResolve = null;
 
-function showConfirm(title, desc) {
+function showConfirm(title, desc, confirmLabel = 'Delete') {
     confirmTitle.textContent = title;
     confirmDesc.textContent = desc;
+    confirmOk.textContent = confirmLabel;
     confirmOverlay.classList.add('active');
     return new Promise((resolve) => {
         confirmResolve = resolve;
@@ -403,12 +584,14 @@ confirmOk.addEventListener('click', () => {
     confirmOverlay.classList.remove('active');
     if (confirmResolve) confirmResolve(true);
     confirmResolve = null;
+    confirmOk.textContent = 'Delete';
 });
 
 confirmCancel.addEventListener('click', () => {
     confirmOverlay.classList.remove('active');
     if (confirmResolve) confirmResolve(false);
     confirmResolve = null;
+    confirmOk.textContent = 'Delete';
 });
 
 confirmOverlay.addEventListener('click', (e) => {
@@ -416,6 +599,7 @@ confirmOverlay.addEventListener('click', (e) => {
         confirmOverlay.classList.remove('active');
         if (confirmResolve) confirmResolve(false);
         confirmResolve = null;
+        confirmOk.textContent = 'Delete';
     }
 });
 
@@ -582,6 +766,7 @@ function renderPrompts() {
 
     if (prompts.length === 0) {
         promptGrid.style.display = 'none';
+        renderEmptyState(prompts.length, query);
         emptyState.style.display = 'flex';
         return;
     }
@@ -616,6 +801,8 @@ function renderPrompts() {
             : '';
 
         const starClass = p.favorite ? 'star-btn active' : 'star-btn';
+        const hasVariables = window.PromptLibraryTemplates.extractTemplateVariables(p.text).length > 0;
+        const copyLabel = hasVariables ? 'Fill & Copy' : 'Copy';
 
         return `
       <div class="prompt-card${p.favorite ? ' is-favorite' : ''}" data-id="${p.id}" style="animation-delay: ${i * 0.06}s" draggable="true">
@@ -623,24 +810,24 @@ function renderPrompts() {
         <div class="card-header">
           <span class="card-name">${escapeHtml(p.name)}</span>
           <div class="card-actions">
-            <button class="card-btn ${starClass}" data-id="${p.id}" title="${p.favorite ? 'Unpin' : 'Pin'}">
+            <button class="card-btn ${starClass}" data-id="${p.id}" title="${p.favorite ? 'Unpin' : 'Pin'}" aria-label="${p.favorite ? 'Unpin prompt' : 'Pin prompt'}">
               <svg viewBox="0 0 24 24" fill="${p.favorite ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
               </svg>
             </button>
-            <button class="card-btn edit-btn" data-id="${p.id}" title="Edit">
+            <button class="card-btn edit-btn" data-id="${p.id}" title="Edit" aria-label="Edit prompt">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
                 <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
               </svg>
             </button>
-            <button class="card-btn copy-btn" data-id="${p.id}" title="Copy">
+            <button class="card-btn copy-btn" data-id="${p.id}" title="${copyLabel}" aria-label="${hasVariables ? 'Fill in variables and copy prompt' : 'Copy prompt'}">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
                 <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
               </svg>
             </button>
-            <button class="card-btn delete-btn" data-id="${p.id}" title="Delete">
+            <button class="card-btn delete-btn" data-id="${p.id}" title="Delete" aria-label="Delete prompt">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <polyline points="3 6 5 6 21 6"/>
                 <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
@@ -658,7 +845,7 @@ function renderPrompts() {
               <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
               <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
             </svg>
-            Copy
+            ${copyLabel}
           </button>
         </div>
       </div>
@@ -671,8 +858,7 @@ function renderPrompts() {
             e.stopPropagation();
             const prompt = findPrompt(btn.dataset.id);
             if (prompt) {
-                await invoke('copy_to_clipboard', { text: prompt.text });
-                showToast();
+                await copyPrompt(prompt, btn);
             }
         });
     });
@@ -786,13 +972,41 @@ function sortPrompts(prompts, mode) {
 }
 
 // ─── Image Preview Management ──────────────────────────────────
+function updatePromptOptionsSummary() {
+    const tagCount = promptTags.value.split(',').map(tag => tag.trim()).filter(Boolean).length;
+    const parts = [];
+    if (tagCount) parts.push(`${tagCount} tag${tagCount === 1 ? '' : 's'}`);
+    if (modalImages.length) parts.push(`${modalImages.length} image${modalImages.length === 1 ? '' : 's'}`);
+    promptOptionsSummary.textContent = parts.length ? parts.join(' · ') : 'Optional';
+}
+
+function setPromptOptionsExpanded(expanded) {
+    promptOptionsToggle.setAttribute('aria-expanded', String(expanded));
+    promptOptionsToggle.classList.toggle('is-expanded', expanded);
+    promptOptionalFields.hidden = !expanded;
+}
+
+function clearPromptFormError() {
+    promptFormError.textContent = '';
+    promptFormError.classList.remove('visible');
+    promptName.removeAttribute('aria-invalid');
+    promptText.removeAttribute('aria-invalid');
+}
+
+function showPromptFormError(message, field) {
+    promptFormError.textContent = message;
+    promptFormError.classList.add('visible');
+    field.setAttribute('aria-invalid', 'true');
+    field.focus();
+}
+
 function renderImagePreviews() {
     imagePreviewList.innerHTML = modalImages.map((img, idx) => {
         const src = img._previewUrl || '';
         return `
     <div class="image-preview-item" data-idx="${idx}">
       <img src="${src}" alt="Preview ${idx + 1}">
-      <button class="image-preview-remove" data-idx="${idx}">×</button>
+      <button class="image-preview-remove" data-idx="${idx}" type="button" aria-label="Remove image ${idx + 1}">×</button>
     </div>
   `;
     }).join('');
@@ -811,12 +1025,34 @@ function renderImagePreviews() {
             renderImagePreviews();
         });
     });
+    updatePromptOptionsSummary();
+}
+
+async function discardPendingAttachments(filenames) {
+    const unique = [...new Set(filenames.filter(Boolean))];
+    if (!unique.length) return;
+    unique.forEach(filename => {
+        pendingModalAttachments.delete(filename);
+        pendingSettingsAttachments.delete(filename);
+    });
+    const cleanup = attachmentCleanupQueue
+        .catch(() => undefined)
+        .then(() => invoke('discard_attachments', { filenames: unique }));
+    attachmentCleanupQueue = cleanup;
+    try {
+        await cleanup;
+    } catch (error) {
+        console.error('Could not clean up unused attachments:', error);
+    }
 }
 
 async function addImageFromDataUrl(dataUrl) {
+    await attachmentCleanupQueue.catch(() => undefined);
     const result = await invoke('save_image', { dataUrl });
     if (result && result.filename) {
-        modalImages.push({ filename: result.filename, _previewUrl: dataUrl });
+        pendingModalAttachments.add(result.filename);
+        modalImages.push({ filename: result.filename, _previewUrl: result.data_url || dataUrl });
+        setPromptOptionsExpanded(true);
         renderImagePreviews();
     }
 }
@@ -825,15 +1061,24 @@ async function addImageFromDataUrl(dataUrl) {
 let modalMode = 'prompt'; // 'prompt' | 'folder' | 'rename'
 
 async function openPromptModal(promptId = null) {
+    modalReturnFocus = document.activeElement;
     modalMode = 'prompt';
     editingPromptId = promptId;
+    pendingModalAttachments.clear();
     promptForm.style.display = 'flex';
     folderForm.style.display = 'none';
+    clearPromptFormError();
+    const editorCopy = window.PromptLibraryOnboarding.getPromptEditorCopy({
+        editing: !!promptId,
+        firstPrompt: !promptId && totalPromptCount() === 0,
+    });
+    modalTitle.textContent = editorCopy.title;
+    modalSubtitle.textContent = editorCopy.subtitle;
+    modalSaveBtn.textContent = editorCopy.saveLabel;
 
     if (promptId) {
         const prompt = findPrompt(promptId);
         if (prompt) {
-            modalTitle.textContent = 'Edit Prompt';
             promptName.value = prompt.name;
             promptText.value = prompt.text;
             promptTags.value = (prompt.tags || []).join(', ');
@@ -851,13 +1096,13 @@ async function openPromptModal(promptId = null) {
             }
         }
     } else {
-        modalTitle.textContent = 'New Prompt';
         promptName.value = '';
         promptText.value = '';
         promptTags.value = '';
         modalImages = [];
     }
 
+    setPromptOptionsExpanded(promptTags.value.trim().length > 0 || modalImages.length > 0);
     renderImagePreviews();
     updateCharCounter();
     modalOverlay.classList.add('active');
@@ -865,40 +1110,69 @@ async function openPromptModal(promptId = null) {
 }
 
 function openFolderModal(rename = false, currentName = '') {
+    modalReturnFocus = document.activeElement;
     modalMode = rename ? 'rename' : 'folder';
     promptForm.style.display = 'none';
     folderForm.style.display = 'flex';
     modalTitle.textContent = rename ? 'Rename Folder' : 'New Folder';
+    modalSubtitle.textContent = rename ? 'Choose a clear name for this folder.' : 'Group related prompts together.';
+    modalSaveBtn.textContent = rename ? 'Save Name' : 'Create Folder';
     const folderNameInput = $('#folderName');
     folderNameInput.value = currentName;
     modalOverlay.classList.add('active');
     setTimeout(() => folderNameInput.focus(), 100);
 }
 
-function closeModal() {
+async function closeModal() {
     modalOverlay.classList.remove('active');
     editingPromptId = null;
     modalImages = [];
+    const pending = [...pendingModalAttachments];
+    pendingModalAttachments.clear();
+    await discardPendingAttachments(pending);
+    if (modalReturnFocus instanceof HTMLElement && document.contains(modalReturnFocus)) {
+        modalReturnFocus.focus();
+    }
+    modalReturnFocus = null;
 }
 
 async function saveModal() {
+    let successMessage = '';
     if (modalMode === 'prompt') {
         const name = promptName.value.trim();
         const text = promptText.value.trim();
         const tags = promptTags.value.split(',').map(t => t.trim()).filter(Boolean);
 
-        if (!name || !text) {
-            promptName.focus();
+        clearPromptFormError();
+        if (!name) {
+            showPromptFormError('Give this prompt a short, recognizable name.', promptName);
+            return;
+        }
+        if (!text) {
+            showPromptFormError('Add the instructions you want to save.', promptText);
             return;
         }
 
         // Extract filenames for storage (not dataUrls)
         const imageFilenames = modalImages.map(img => typeof img === 'string' ? img : (img.filename || img));
-
-        if (editingPromptId) {
-            folders = await invoke('update_prompt', { folderId: activeFolderId, promptId: editingPromptId, name, text, tags, images: imageFilenames });
-        } else {
-            folders = await invoke('create_prompt', { folderId: activeFolderId, name, text, tags, images: imageFilenames });
+        const wasFirstPrompt = !editingPromptId && totalPromptCount() === 0;
+        const idleLabel = modalSaveBtn.textContent;
+        modalSaveBtn.disabled = true;
+        modalSaveBtn.textContent = 'Saving...';
+        try {
+            if (editingPromptId) {
+                folders = await invoke('update_prompt', { folderId: activeFolderId, promptId: editingPromptId, name, text, tags, images: imageFilenames });
+                successMessage = 'Prompt updated';
+            } else {
+                folders = await invoke('create_prompt', { folderId: activeFolderId, name, text, tags, images: imageFilenames });
+                successMessage = wasFirstPrompt ? 'Your first prompt is ready' : 'Prompt created';
+            }
+        } catch (error) {
+            showPromptFormError(String(error).replace(/^Error:\s*/, ''), promptText);
+            return;
+        } finally {
+            modalSaveBtn.disabled = false;
+            modalSaveBtn.textContent = idleLabel;
         }
     } else if (modalMode === 'folder') {
         const name = $('#folderName').value.trim();
@@ -911,20 +1185,24 @@ async function saveModal() {
         folders = await invoke('rename_folder', { id: contextFolderId, name });
     }
 
-    closeModal();
+    await closeModal();
     renderFolders();
     renderPrompts();
+    if (successMessage) showToast(successMessage);
 }
 
 // ─── Image Upload Button ───────────────────────────────────────
 imageUploadBtn.addEventListener('click', async () => {
+    await attachmentCleanupQueue.catch(() => undefined);
     const result = await invoke('select_images');
     if (result && Array.isArray(result)) {
         for (const img of result) {
             if (img && img.filename) {
+                pendingModalAttachments.add(img.filename);
                 modalImages.push({ filename: img.filename, _previewUrl: img.data_url || '' });
             }
         }
+        if (result.length) setPromptOptionsExpanded(true);
         renderImagePreviews();
     }
 });
@@ -980,10 +1258,13 @@ document.addEventListener('paste', async (e) => {
     }
 
     // Also try Tauri clipboard (for screenshots)
+    await attachmentCleanupQueue.catch(() => undefined);
     const result = await invoke('read_clipboard_image');
     if (result && result.filename) {
         e.preventDefault();
+        pendingModalAttachments.add(result.filename);
         modalImages.push({ filename: result.filename, _previewUrl: result.data_url || '' });
+        setPromptOptionsExpanded(true);
         renderImagePreviews();
         showToast('Image pasted!');
     }
@@ -1019,6 +1300,24 @@ sortMenu.querySelectorAll('.sort-option').forEach(opt => {
 
 // ─── Event Listeners ───────────────────────────────────────────
 $('#addPromptBtn').addEventListener('click', () => openPromptModal());
+emptyStatePrimary.addEventListener('click', () => {
+    if (emptyStateMode === 'search') {
+        searchInput.value = '';
+        searchInput.focus();
+        renderPrompts();
+        return;
+    }
+    openPromptModal();
+});
+emptyStateSecondary.addEventListener('click', () => restoreLibraryBtn?.click());
+promptOptionsToggle.addEventListener('click', () => {
+    const expanded = promptOptionsToggle.getAttribute('aria-expanded') === 'true';
+    setPromptOptionsExpanded(!expanded);
+    if (expanded === false) promptTags.focus();
+});
+promptTags.addEventListener('input', updatePromptOptionsSummary);
+promptName.addEventListener('input', clearPromptFormError);
+promptText.addEventListener('input', clearPromptFormError);
 $('#addFolderBtn').addEventListener('click', () => openFolderModal());
 $('#modalClose').addEventListener('click', closeModal);
 $('#modalCancel').addEventListener('click', closeModal);
@@ -1026,6 +1325,29 @@ $('#modalSave').addEventListener('click', saveModal);
 
 modalOverlay.addEventListener('click', (e) => {
     if (e.target === modalOverlay) closeModal();
+});
+
+$('#variableClose').addEventListener('click', () => closeVariableDialog(null));
+$('#variableCancel').addEventListener('click', () => closeVariableDialog(null));
+variableOverlay.addEventListener('click', (event) => {
+    if (event.target === variableOverlay) closeVariableDialog(null);
+});
+variableForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const values = new Map();
+    const inputs = [...variableFields.querySelectorAll('.variable-input')];
+    for (const input of inputs) {
+        if (!input.value.trim()) {
+            const label = input.previousElementSibling?.textContent || 'this field';
+            variableFormError.textContent = `Add a value for “${label}”.`;
+            variableFormError.classList.add('visible');
+            input.setAttribute('aria-invalid', 'true');
+            input.focus();
+            return;
+        }
+        values.set(input.dataset.variableKey, input.value);
+    }
+    closeVariableDialog(values);
 });
 
 // Context menu
@@ -1120,6 +1442,7 @@ function setSettingsDirty(dirty) {
 
 function startSettingsDraft() {
     settingsDraft = { ...appSettings };
+    pendingSettingsAttachments.clear();
     pendingWorkspaceBackground = getWorkspaceBackgroundFilename(appSettings);
     applyGlassSettings(settingsDraft);
     previewWorkspaceBackground(pendingWorkspaceBackground).catch((error) => {
@@ -1137,6 +1460,9 @@ async function closeSettingsPanel({ revert = true } = {}) {
     settingsDraft = null;
     pendingWorkspaceBackground = '';
     setSettingsDirty(false);
+    const pending = [...pendingSettingsAttachments];
+    pendingSettingsAttachments.clear();
+    await discardPendingAttachments(pending);
 }
 
 async function saveSettingsChanges() {
@@ -1162,7 +1488,7 @@ async function saveSettingsChanges() {
             backgroundFilename: pendingWorkspaceBackground,
         };
 
-        let settings = await invoke('set_appearance_settings', payload);
+        let settings = await invoke('set_appearance_settings', { settings: payload });
         if (!settings) {
             settings = await invoke('get_settings');
         }
@@ -1183,6 +1509,9 @@ $('#settingsBtn').addEventListener('click', async () => {
     await hydrateSettings(await invoke('get_settings'));
     startSettingsDraft();
     settingsOverlay.classList.add('active');
+    refreshLibraryHealth().catch((error) => {
+        console.error('Could not refresh library health:', error);
+    });
 });
 
 $('#settingsClose').addEventListener('click', async () => {
@@ -1228,10 +1557,12 @@ $('#recorderSave').addEventListener('click', async () => {
 });
 
 async function pickWorkspaceBackground() {
+    await attachmentCleanupQueue.catch(() => undefined);
     const result = await invoke('select_images');
     const image = Array.isArray(result) ? result[0] : null;
     if (!image || !image.filename) return;
 
+    pendingSettingsAttachments.add(image.filename);
     if (!settingsDraft) settingsDraft = { ...appSettings };
     pendingWorkspaceBackground = image.filename;
     settingsDraft = {
@@ -1257,6 +1588,182 @@ async function clearWorkspaceBackground() {
 
 workspaceBgUploadBtn?.addEventListener('click', () => pickWorkspaceBackground());
 workspaceBgClearBtn?.addEventListener('click', () => clearWorkspaceBackground());
+
+function setBackupControlsBusy(isBusy, message = '') {
+    if (backupLibraryBtn) backupLibraryBtn.disabled = isBusy;
+    if (restoreLibraryBtn) restoreLibraryBtn.disabled = isBusy;
+    if (message && libraryBackupStatus) libraryBackupStatus.textContent = message;
+}
+
+backupLibraryBtn?.addEventListener('click', async () => {
+    setBackupControlsBusy(true, 'Choose where to save your backup...');
+    try {
+        const result = await invoke('backup_library');
+        if (!result) {
+            libraryBackupStatus.textContent = 'Backup cancelled. Your library was not changed.';
+            return;
+        }
+        const attachmentNote = result.missing_attachment_count
+            ? ` ${result.missing_attachment_count} missing attachment${result.missing_attachment_count === 1 ? '' : 's'} could not be included.`
+            : '';
+        libraryBackupStatus.textContent = `Backup saved: ${result.prompt_count} prompt${result.prompt_count === 1 ? '' : 's'} and ${result.attachment_count} attachment${result.attachment_count === 1 ? '' : 's'}.${attachmentNote}`;
+        showToast('Library backup saved');
+    } catch (error) {
+        libraryBackupStatus.textContent = `Backup failed: ${String(error).replace(/^Error:\s*/, '')}`;
+    } finally {
+        setBackupControlsBusy(false);
+    }
+});
+
+restoreLibraryBtn?.addEventListener('click', async () => {
+    const confirmed = await showConfirm(
+        'Restore a backup?',
+        'This replaces the prompts and attachments currently in the app. A safety copy of your current library will be created first.',
+        'Choose Backup'
+    );
+    if (!confirmed) return;
+
+    setBackupControlsBusy(true, 'Choose the backup you want to restore...');
+    try {
+        const result = await invoke('restore_library');
+        if (!result) {
+            libraryBackupStatus.textContent = 'Restore cancelled. Your library was not changed.';
+            return;
+        }
+
+        folders = await invoke('get_folders');
+        if (!folders.some(folder => folder.id === activeFolderId)) {
+            activeFolderId = folders[0]?.id || null;
+        }
+        await hydrateSettings(await invoke('get_settings'));
+        renderFolders();
+        renderPrompts();
+        updatePromptCount();
+        await closeSettingsPanel({ revert: false });
+
+        const missingNote = result.missing_attachment_count
+            ? ` ${result.missing_attachment_count} referenced attachment${result.missing_attachment_count === 1 ? ' was' : 's were'} missing from that backup.`
+            : '';
+        showToast(`Library restored: ${result.prompt_count} prompt${result.prompt_count === 1 ? '' : 's'}.${missingNote}`);
+    } catch (error) {
+        libraryBackupStatus.textContent = `Restore failed: ${String(error).replace(/^Error:\s*/, '')}`;
+    } finally {
+        setBackupControlsBusy(false);
+    }
+});
+
+async function refreshLibraryHealth() {
+    if (!libraryHealthStatus || !checkLibraryHealthBtn) return;
+    checkLibraryHealthBtn.disabled = true;
+    libraryHealthStatus.textContent = 'Checking the database and attachments...';
+    try {
+        const health = await invoke('get_library_health');
+        const totalSize = health.database_size_bytes + health.attachment_size_bytes;
+        const missing = health.missing_attachment_count
+            ? ` · ${health.missing_attachment_count} missing attachment${health.missing_attachment_count === 1 ? '' : 's'}`
+            : '';
+        libraryHealthStatus.textContent = `Healthy · ${health.prompt_count} prompt${health.prompt_count === 1 ? '' : 's'} · ${health.attachment_count} attachment${health.attachment_count === 1 ? '' : 's'} · ${formatBytes(totalSize)} · ${health.automatic_backup_count} automatic backup${health.automatic_backup_count === 1 ? '' : 's'}${missing}`;
+        libraryHealthStatus.classList.toggle('has-warning', health.missing_attachment_count > 0);
+    } catch (error) {
+        libraryHealthStatus.textContent = `Check failed: ${String(error).replace(/^Error:\s*/, '')}`;
+        libraryHealthStatus.classList.add('has-warning');
+        const status = await invoke('get_library_status');
+        if (!status.ready) {
+            await closeSettingsPanel({ revert: false });
+            showRecovery(status);
+        }
+    } finally {
+        checkLibraryHealthBtn.disabled = false;
+    }
+}
+
+checkLibraryHealthBtn?.addEventListener('click', () => refreshLibraryHealth());
+
+let automaticRecoveryAvailable = false;
+
+function setRecoveryBusy(isBusy, message = '') {
+    if (recoverAutomaticBtn) recoverAutomaticBtn.disabled = isBusy || !automaticRecoveryAvailable;
+    if (recoverPortableBtn) recoverPortableBtn.disabled = isBusy;
+    if (startFreshBtn) startFreshBtn.disabled = isBusy;
+    if (message && recoveryDetail) recoveryDetail.textContent = message;
+}
+
+function showRecovery(status) {
+    if (!recoveryOverlay) return;
+    recoveryDetail.textContent = status.problem || 'The local database could not be opened safely.';
+    automaticRecoveryAvailable = !!status.automatic_backup_available;
+    recoverAutomaticBtn.disabled = !automaticRecoveryAvailable;
+    if (!automaticRecoveryAvailable) {
+        recoverAutomaticBtn.title = 'No usable automatic backup was found';
+    } else {
+        recoverAutomaticBtn.removeAttribute('title');
+    }
+    recoveryOverlay.classList.add('active');
+}
+
+async function loadLibraryWorkspace() {
+    folders = await invoke('get_folders');
+    await hydrateSettings(await invoke('get_settings'));
+    if (!folders.some(folder => folder.id === activeFolderId)) {
+        activeFolderId = folders[0]?.id || null;
+    }
+    renderFolders();
+    renderPrompts();
+    setSidebarCollapsed(sidebar.classList.contains('collapsed'));
+}
+
+async function completeRecovery(message) {
+    recoveryOverlay.classList.remove('active');
+    await loadLibraryWorkspace();
+    await setupDataChangeListener();
+    showToast(message);
+}
+
+recoverAutomaticBtn?.addEventListener('click', async () => {
+    setRecoveryBusy(true, 'Restoring the latest usable automatic backup...');
+    try {
+        await invoke('recover_latest_automatic_backup');
+        await completeRecovery('Library recovered from automatic backup');
+    } catch (error) {
+        recoveryDetail.textContent = `Recovery failed: ${String(error).replace(/^Error:\s*/, '')}`;
+    } finally {
+        setRecoveryBusy(false);
+    }
+});
+
+recoverPortableBtn?.addEventListener('click', async () => {
+    setRecoveryBusy(true, 'Choose a Prompt Library backup file...');
+    try {
+        const result = await invoke('restore_library');
+        if (!result) {
+            recoveryDetail.textContent = 'No file was selected. Your library was not changed.';
+            return;
+        }
+        await completeRecovery('Library recovered from backup file');
+    } catch (error) {
+        recoveryDetail.textContent = `Recovery failed: ${String(error).replace(/^Error:\s*/, '')}`;
+    } finally {
+        setRecoveryBusy(false);
+    }
+});
+
+startFreshBtn?.addEventListener('click', async () => {
+    const confirmed = await showConfirm(
+        'Start with an empty library?',
+        'Your current database and attachments will be preserved for later recovery, but the app will open with an empty My Prompts folder.',
+        'Start Empty'
+    );
+    if (!confirmed) return;
+    setRecoveryBusy(true, 'Creating a new empty library...');
+    try {
+        await invoke('start_fresh_library');
+        await completeRecovery('New empty library created');
+    } catch (error) {
+        recoveryDetail.textContent = `Could not start a new library: ${String(error).replace(/^Error:\s*/, '')}`;
+    } finally {
+        setRecoveryBusy(false);
+    }
+});
 
 function previewGlassSettings() {
     if (!settingsDraft) settingsDraft = { ...appSettings };
@@ -1463,8 +1970,24 @@ document.addEventListener('keydown', (e) => {
 }, true);
 
 // Keyboard shortcuts
-document.addEventListener('keydown', (e) => {
+document.addEventListener('keydown', async (e) => {
     if (isRecording) return; // Don't process normal shortcuts while recording
+
+    if (variableOverlay.classList.contains('active')) {
+        if (e.key === 'Tab') trapFocusWithin(variableOverlay, e);
+        if (e.key === 'Escape') {
+            e.preventDefault();
+            closeVariableDialog(null);
+        } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+            e.preventDefault();
+            variableForm.requestSubmit();
+        }
+        return;
+    }
+
+    if (e.key === 'Tab' && modalOverlay.classList.contains('active')) {
+        trapFocusWithin(modalOverlay, e);
+    }
 
     // Escape closes overlays
     if (e.key === 'Escape') {
@@ -1472,13 +1995,13 @@ document.addEventListener('keydown', (e) => {
             confirmOverlay.classList.remove('active');
             if (confirmResolve) confirmResolve(false);
             confirmResolve = null;
+            confirmOk.textContent = 'Delete';
         } else if (settingsOverlay.classList.contains('active')) {
-            settingsOverlay.classList.remove('active');
-            stopRecording();
+            await closeSettingsPanel();
         } else if (lightboxOverlay.classList.contains('active')) {
             closeLightbox();
         } else if (modalOverlay.classList.contains('active')) {
-            closeModal();
+            await closeModal();
         }
         contextMenu.classList.remove('visible');
     }
@@ -1512,29 +2035,33 @@ document.addEventListener('keydown', (e) => {
 
 // ─── Init ──────────────────────────────────────────────────────
 async function init() {
-    folders = await invoke('get_folders');
-    await hydrateSettings(await invoke('get_settings'));
-
-    if (folders.length > 0) {
-        activeFolderId = folders[0].id;
+    const status = await invoke('get_library_status');
+    if (status.ready) {
+        await loadLibraryWorkspace();
+        await setupDataChangeListener();
+    } else {
+        showRecovery(status);
     }
-
-    renderFolders();
-    renderPrompts();
-    setSidebarCollapsed(sidebar.classList.contains('collapsed'));
     requestAnimationFrame(() => {
         document.body.classList.remove('app-booting');
         document.body.classList.add('app-ready');
     });
+}
 
-    // Listen for data changes from Quick Save window
+let dataChangeListenerReady = false;
+async function setupDataChangeListener() {
+    if (dataChangeListenerReady) return;
     if (window.__TAURI__ && window.__TAURI__.event) {
-        window.__TAURI__.event.listen('folders-changed', async () => {
+        await window.__TAURI__.event.listen('folders-changed', async () => {
             folders = await invoke('get_folders');
             renderFolders();
             renderPrompts();
         });
+        dataChangeListenerReady = true;
     }
 }
 
-init();
+init().catch(() => {
+    document.body.classList.remove('app-booting');
+    document.body.classList.add('app-ready');
+});

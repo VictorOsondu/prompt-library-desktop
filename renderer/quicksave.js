@@ -18,7 +18,15 @@
 async function invoke(cmd, args) {
     for (let i = 0; i < 20; i++) {
         if (window.__TAURI__ && window.__TAURI__.core) {
-            return window.__TAURI__.core.invoke(cmd, args);
+            try {
+                return await window.__TAURI__.core.invoke(cmd, args);
+            } catch (error) {
+                const message = typeof error === 'string'
+                    ? error
+                    : (error?.message || 'Something went wrong. Please try again.');
+                showQuickSaveMessage(message, true);
+                throw error;
+            }
         }
         await new Promise(resolve => setTimeout(resolve, 100));
     }
@@ -34,6 +42,14 @@ const qsSave = document.getElementById('qsSave');
 const qsCancel = document.getElementById('qsCancel');
 const qsClose = document.getElementById('qsClose');
 const qsToast = document.getElementById('qsToast');
+const qsToastMessage = document.getElementById('qsToastMessage');
+
+function showQuickSaveMessage(message, isError = false) {
+    qsToastMessage.textContent = message;
+    qsToast.classList.toggle('error', isError);
+    qsToast.classList.add('visible');
+    setTimeout(() => qsToast.classList.remove('visible'), 2600);
+}
 
 // ─── Auto-Resize Textarea ──────────────────────────────────────
 function autoResize() {
@@ -102,7 +118,7 @@ async function savePrompt() {
     });
 
     // Show success toast then close
-    qsToast.classList.add('visible');
+    showQuickSaveMessage('Saved');
     setTimeout(async () => {
         await invoke('close_quicksave');
     }, 600);

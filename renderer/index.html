@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Prompt Library</title>
+  <title>Prompt Library Desktop</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
@@ -17,9 +17,9 @@
     <div class="titlebar-drag" data-tauri-drag-region>
       <div class="titlebar-brand">
         <div class="titlebar-logo-shell">
-          <img class="titlebar-logo" src="logo-mark.svg" alt="Prompt Library logo">
+          <img class="titlebar-logo" src="logo-mark.svg" alt="Prompt Library Desktop logo">
         </div>
-        <span class="titlebar-title">Prompt Library</span>
+        <span class="titlebar-title">Prompt Library Desktop</span>
       </div>
     </div>
     <div class="titlebar-actions">
@@ -183,6 +183,36 @@
             </div>
           </div>
         </div>
+        <div class="settings-group">
+          <div class="settings-group-title">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+              stroke-linejoin="round" width="16" height="16">
+              <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+              <polyline points="17 21 17 13 7 13 7 21" />
+              <polyline points="7 3 7 8 15 8" />
+            </svg>
+            Backup &amp; Restore
+          </div>
+          <div class="library-backup-card">
+            <div class="library-backup-copy">
+              <div class="settings-media-title">Keep a copy of your library</div>
+              <div class="settings-media-note">Backups include your prompts, folders, preferences, and attached images.</div>
+              <div class="library-backup-status" id="libraryBackupStatus" role="status" aria-live="polite">Your library is stored privately on this device.</div>
+            </div>
+            <div class="library-backup-actions">
+              <button class="btn-primary library-backup-btn" id="backupLibraryBtn" type="button">Back Up Library</button>
+              <button class="btn-secondary library-backup-btn" id="restoreLibraryBtn" type="button">Restore a Backup</button>
+            </div>
+          </div>
+          <p class="library-backup-warning">Restoring replaces the current library. The app automatically saves a safety copy first.</p>
+          <div class="library-health-row">
+            <div>
+              <div class="settings-media-title">Library health</div>
+              <div class="library-health-status" id="libraryHealthStatus" role="status" aria-live="polite">Run a check to verify your database and attachments.</div>
+            </div>
+            <button class="btn-secondary library-health-btn" id="checkLibraryHealthBtn" type="button">Check Now</button>
+          </div>
+        </div>
       </div>
       <div class="settings-footer">
         <div class="settings-footer-note" id="settingsSaveState">Preview updates instantly. Save to keep it.</div>
@@ -191,6 +221,31 @@
           <button class="btn-primary settings-action-btn" id="settingsSaveBtn" type="button" disabled>Save Changes</button>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- ─── Startup Recovery ─── -->
+  <div class="recovery-overlay" id="recoveryOverlay" role="dialog" aria-modal="true" aria-labelledby="recoveryTitle">
+    <div class="recovery-card">
+      <div class="recovery-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+          <path d="M3 3v5h5" />
+          <path d="M12 7v5l3 2" />
+        </svg>
+      </div>
+      <div class="recovery-copy">
+        <p class="recovery-eyebrow">Your data has not been overwritten</p>
+        <h2 id="recoveryTitle">Your library needs attention</h2>
+        <p>Prompt Library could not safely open its local database. Choose a recovery option below; the original database will be preserved in a separate recovery folder.</p>
+        <div class="recovery-detail" id="recoveryDetail" role="status" aria-live="polite"></div>
+      </div>
+      <div class="recovery-actions">
+        <button class="btn-primary recovery-action" id="recoverAutomaticBtn" type="button">Use Latest Automatic Backup</button>
+        <button class="btn-secondary recovery-action" id="recoverPortableBtn" type="button">Choose a Backup File</button>
+        <button class="btn-secondary recovery-action recovery-action--fresh" id="startFreshBtn" type="button">Start with an Empty Library</button>
+      </div>
+      <p class="recovery-footnote">Starting empty does not delete the damaged database or existing attachment files.</p>
     </div>
   </div>
 
@@ -234,7 +289,7 @@
               <line x1="9" y1="3" x2="9" y2="21" />
             </svg>
           </button>
-          <h1 class="folder-title" id="folderTitle">General</h1>
+          <h1 class="folder-title" id="folderTitle">My Prompts</h1>
           <span class="folder-badge" id="folderBadge">0</span>
         </div>
         <div class="main-header-right">
@@ -279,23 +334,36 @@
       <div class="prompt-grid" id="promptGrid"></div>
 
       <div class="empty-state" id="emptyState" style="display: none;">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"
-          stroke-linejoin="round">
-          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-          <polyline points="14 2 14 8 20 8" />
-        </svg>
-        <p>No prompts yet</p>
-        <span>Click "New Prompt" to get started</span>
+        <div class="empty-state-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"
+            stroke-linejoin="round">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+            <polyline points="14 2 14 8 20 8" />
+            <line x1="9" y1="13" x2="15" y2="13" />
+            <line x1="12" y1="10" x2="12" y2="16" />
+          </svg>
+        </div>
+        <p class="empty-state-eyebrow" id="emptyStateEyebrow">Welcome</p>
+        <h2 id="emptyStateTitle">Build your prompt library</h2>
+        <p class="empty-state-description" id="emptyStateDescription">Save instructions you reuse so they are always easy to find and copy.</p>
+        <div class="empty-state-actions">
+          <button class="btn-primary empty-state-primary" id="emptyStatePrimary" type="button">Create Your First Prompt</button>
+          <button class="btn-secondary empty-state-secondary" id="emptyStateSecondary" type="button">Restore a Backup</button>
+        </div>
+        <p class="empty-state-privacy" id="emptyStatePrivacy">Private by default · Stored only on this device</p>
       </div>
     </main>
   </div>
 
   <!-- ─── Modal Overlay ─── -->
   <div class="modal-overlay" id="modalOverlay">
-    <div class="modal" id="modal">
+    <div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle" aria-describedby="modalSubtitle">
       <div class="modal-header">
-        <h3 class="modal-title" id="modalTitle">New Prompt</h3>
-        <button class="btn-icon modal-close" id="modalClose">
+        <div>
+          <h3 class="modal-title" id="modalTitle">New Prompt</h3>
+          <p class="modal-subtitle" id="modalSubtitle">Save instructions you want to reuse.</p>
+        </div>
+        <button class="btn-icon modal-close" id="modalClose" type="button" aria-label="Close editor">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
             stroke-linejoin="round">
             <line x1="18" y1="6" x2="6" y2="18" />
@@ -306,49 +374,90 @@
       <div class="modal-body">
         <!-- Prompt Form -->
         <div class="form-group" id="promptForm">
-          <label class="form-label">Name</label>
-          <input type="text" class="form-input" id="promptName" placeholder="e.g. Code Review Assistant">
+          <div class="form-message" id="promptFormError" role="alert" aria-live="assertive"></div>
+          <label class="form-label" for="promptName">Name</label>
+          <input type="text" class="form-input" id="promptName" placeholder="e.g. Summarize a document" maxlength="200" required>
 
-          <label class="form-label">Prompt Text</label>
-          <textarea class="form-textarea" id="promptText" placeholder="Enter your prompt here..." rows="6"></textarea>
+          <label class="form-label" for="promptText">Prompt text</label>
+          <textarea class="form-textarea" id="promptText" placeholder="Write or paste the instructions you want to reuse..." rows="7" maxlength="100000" required></textarea>
           <div class="char-counter" id="charCounter"><span id="charCount">0</span> characters</div>
+          <p class="template-hint">Want reusable blanks? Type <code>{{client name}}</code> and you’ll be asked to fill it in when copying.</p>
 
-          <label class="form-label">Tags <span class="label-hint">(comma separated)</span></label>
-          <input type="text" class="form-input" id="promptTags" placeholder="e.g. coding, review, assistant">
+          <button class="prompt-options-toggle" id="promptOptionsToggle" type="button" aria-expanded="false" aria-controls="promptOptionalFields">
+            <span>
+              <strong>Add tags or images</strong>
+              <small id="promptOptionsSummary">Optional</small>
+            </span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+          </button>
 
-          <label class="form-label">Images <span class="label-hint">(upload or Ctrl+V to paste)</span></label>
-          <div class="image-upload-zone" id="imageUploadZone">
-            <div class="image-preview-list" id="imagePreviewList"></div>
-            <button class="image-upload-btn" id="imageUploadBtn" type="button">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                stroke-linejoin="round">
-                <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
-                <circle cx="8.5" cy="8.5" r="1.5" />
-                <polyline points="21 15 16 10 5 21" />
-              </svg>
-              <span>Upload Image</span>
-            </button>
-            <div class="image-paste-hint">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                stroke-linejoin="round" width="14" height="14">
-                <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-              </svg>
-              Ctrl+V to paste from clipboard
+          <div class="prompt-optional-fields" id="promptOptionalFields" hidden>
+            <label class="form-label" for="promptTags">Tags <span class="label-hint">comma separated</span></label>
+            <input type="text" class="form-input" id="promptTags" placeholder="e.g. writing, research, client work" maxlength="500">
+
+            <label class="form-label">Reference images <span class="label-hint">optional</span></label>
+            <div class="image-upload-zone" id="imageUploadZone">
+              <div class="image-preview-list" id="imagePreviewList"></div>
+              <button class="image-upload-btn" id="imageUploadBtn" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                  stroke-linejoin="round">
+                  <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+                  <circle cx="8.5" cy="8.5" r="1.5" />
+                  <polyline points="21 15 16 10 5 21" />
+                </svg>
+                <span>Add Images</span>
+              </button>
+              <div class="image-paste-hint">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                  stroke-linejoin="round" width="14" height="14">
+                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2 2v1" />
+                </svg>
+                You can also paste an image while this editor is open
+              </div>
             </div>
           </div>
         </div>
 
         <!-- Folder Form -->
         <div class="form-group" id="folderForm" style="display: none;">
-          <label class="form-label">Folder Name</label>
-          <input type="text" class="form-input" id="folderName" placeholder="e.g. Development">
+          <label class="form-label" for="folderName">Folder Name</label>
+          <input type="text" class="form-input" id="folderName" placeholder="e.g. Client work" maxlength="200">
         </div>
       </div>
       <div class="modal-footer">
-        <button class="btn-secondary" id="modalCancel">Cancel</button>
-        <button class="btn-primary" id="modalSave">Save</button>
+        <button class="btn-secondary" id="modalCancel" type="button">Cancel</button>
+        <button class="btn-primary" id="modalSave" type="button">Create Prompt</button>
       </div>
+    </div>
+  </div>
+
+  <!-- ─── Fill Prompt Variables ─── -->
+  <div class="variable-overlay" id="variableOverlay" aria-hidden="true" inert>
+    <div class="variable-dialog" role="dialog" aria-modal="true" aria-labelledby="variableTitle" aria-describedby="variableDescription">
+      <div class="variable-header">
+        <div>
+          <p class="variable-eyebrow">Complete before copying</p>
+          <h3 id="variableTitle">Fill in this prompt</h3>
+          <p id="variableDescription">Add the details below. They are used only for this copy and are not saved.</p>
+        </div>
+        <button class="btn-icon variable-close" id="variableClose" type="button" aria-label="Cancel and close">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+      <form id="variableForm">
+        <div class="variable-fields" id="variableFields"></div>
+        <div class="form-message" id="variableFormError" role="alert" aria-live="assertive"></div>
+        <div class="variable-footer">
+          <button class="btn-secondary" id="variableCancel" type="button">Cancel</button>
+          <button class="btn-primary" id="variableCopy" type="submit">Copy Completed Prompt</button>
+        </div>
+      </form>
     </div>
   </div>
 
@@ -429,6 +538,8 @@
     </button>
   </div>
 
+  <script src="templates.js" defer></script>
+  <script src="onboarding.js" defer></script>
   <script src="app.js" defer></script>
 </body>
 

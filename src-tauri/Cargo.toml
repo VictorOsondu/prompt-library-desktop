@@ -1,8 +1,8 @@
 [package]
 name = "prompt-library"
 version = "1.0.0"
-description = "A clean desktop app to organize and manage your AI prompts"
-authors = ["Leon"]
+description = "A private, offline-first desktop app for saving, organizing, and reusing AI prompts"
+authors = ["Prompt Library Desktop contributors"]
 edition = "2021"
 
 [lib]
@@ -16,8 +16,6 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-dialog = "2"
-tauri-plugin-fs = "2"
-tauri-plugin-shell = "2"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-autostart = "2"
 serde = { version = "1", features = ["derive"] }
@@ -26,3 +24,7 @@ base64 = "0.22"
 uuid = { version = "1", features = ["v4"] }
 dirs = "6"
 png = "0.17"
+rusqlite = { version = "0.37", features = ["bundled"] }
+zip = { version = "8.6", default-features = false, features = ["deflate"] }
+sha2 = "0.10"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }

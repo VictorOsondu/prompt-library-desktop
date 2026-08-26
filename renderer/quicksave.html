@@ -384,6 +384,11 @@
             transform: translateX(-50%) translateY(0);
         }
 
+        .qs-toast.error {
+            color: #ffb4bd;
+            border-color: rgba(229, 87, 96, 0.24);
+        }
+
         .qs-toast svg {
             width: 14px;
             height: 14px;
@@ -593,7 +598,7 @@
     <div class="qs-header" data-tauri-drag-region>
         <div class="qs-brand">
             <div class="qs-icon-wrap">
-                <img class="qs-logo" src="logo-mark.svg" alt="Prompt Library logo">
+                <img class="qs-logo" src="logo-mark.svg" alt="Prompt Library Desktop logo">
             </div>
             <div>
                 <div class="qs-title">Quick Save</div>
@@ -665,7 +670,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
             <polyline points="20 6 9 17 4 12" />
         </svg>
-        Saved
+        <span id="qsToastMessage">Saved</span>
     </div>
 
     <script src="quicksave.js" defer></script>

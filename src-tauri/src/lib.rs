@@ -1,30 +1,39 @@
+mod attachments;
+mod storage;
+
+use attachments::{valid_filename, AttachmentStore, MAX_IMAGE_BYTES};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::PathBuf;
 use std::sync::Mutex;
-use tauri::{AppHandle, Emitter, Listener, Manager, State, WebviewUrl, WebviewWindowBuilder};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use storage::{LibraryHealth, LibraryStorage, PortableBackupSummary, RecoveryOutcome};
 use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Listener, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use uuid::Uuid;
 
 // ─── Data Models ────────────────────────────────────────────────
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Prompt {
     pub id: String,
     pub name: String,
     pub text: String,
     pub tags: Vec<String>,
     pub images: Vec<String>,
-    #[serde(alias = "createdAt", rename(serialize = "created_at", deserialize = "created_at"))]
+    #[serde(
+        alias = "createdAt",
+        rename(serialize = "created_at", deserialize = "created_at")
+    )]
     #[serde(default)]
     pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
     #[serde(default)]
     pub favorite: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Folder {
     pub id: String,
     pub name: String,
@@ -104,47 +113,12 @@ fn normalize_accent_color(value: &str) -> String {
 impl Default for AppData {
     fn default() -> Self {
         AppData {
-            folders: vec![
-                Folder {
-                    id: "default".into(),
-                    name: "General".into(),
-                    color: String::new(),
-                    prompts: vec![
-                        Prompt {
-                            id: "welcome".into(),
-                            name: "Welcome Prompt".into(),
-                            text: "You are a helpful AI assistant. Please answer my questions clearly and concisely.".into(),
-                            tags: vec!["general".into(), "starter".into()],
-                            images: vec![],
-                            created_at: chrono_now(),
-                            favorite: false,
-                        },
-                        Prompt {
-                            id: "code-review".into(),
-                            name: "Code Review".into(),
-                            text: "Please review the following code for bugs, performance issues, and best practices. Provide specific suggestions for improvement.".into(),
-                            tags: vec!["coding".into(), "review".into()],
-                            images: vec![],
-                            created_at: chrono_now(),
-                            favorite: false,
-                        },
-                    ],
-                },
-                Folder {
-                    id: "creative".into(),
-                    name: "Creative Writing".into(),
-                    color: String::new(),
-                    prompts: vec![Prompt {
-                        id: "storyteller".into(),
-                        name: "Story Generator".into(),
-                        text: "Write a compelling short story based on the following premise. Include vivid descriptions, engaging dialogue, and a surprising twist.".into(),
-                        tags: vec!["creative".into(), "writing".into()],
-                        images: vec![],
-                        created_at: chrono_now(),
-                        favorite: false,
-                    }],
-                },
-            ],
+            folders: vec![Folder {
+                id: "default".into(),
+                name: "My Prompts".into(),
+                color: String::new(),
+                prompts: vec![],
+            }],
             theme: "dark".into(),
             shortcut: default_shortcut(),
             sidebar_background: String::new(),
@@ -160,10 +134,6 @@ impl Default for AppData {
     }
 }
 
-fn chrono_now() -> String {
-    now_iso()
-}
-
 fn gen_id() -> String {
     Uuid::new_v4().to_string()[..12].to_string()
 }
@@ -173,7 +143,7 @@ fn now_iso() -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap();
     let total_secs = d.as_secs();
-    
+
     // Calculate actual date from epoch seconds
     let secs_per_day: u64 = 86400;
     let mut remaining_days = (total_secs / secs_per_day) as i64;
@@ -181,20 +151,37 @@ fn now_iso() -> String {
     let hours = time_secs / 3600;
     let minutes = (time_secs % 3600) / 60;
     let seconds = time_secs % 60;
-    
+
     // Start from 1970-01-01
     let mut year: i64 = 1970;
     loop {
-        let days_in_year = if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 { 366 } else { 365 };
+        let days_in_year = if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 {
+            366
+        } else {
+            365
+        };
         if remaining_days < days_in_year {
             break;
         }
         remaining_days -= days_in_year;
         year += 1;
     }
-    
+
     let is_leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
-    let days_in_months = [31, if is_leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    let days_in_months = [
+        31,
+        if is_leap { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
     let mut month: usize = 0;
     for (i, &dim) in days_in_months.iter().enumerate() {
         if remaining_days < dim as i64 {
@@ -204,10 +191,15 @@ fn now_iso() -> String {
         remaining_days -= dim as i64;
     }
     let day = remaining_days + 1;
-    
+
     format!(
         "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
-        year, month + 1, day, hours, minutes, seconds
+        year,
+        month + 1,
+        day,
+        hours,
+        minutes,
+        seconds
     )
 }
 
@@ -215,66 +207,268 @@ fn now_iso() -> String {
 
 pub struct AppState {
     pub data: Mutex<AppData>,
-    pub data_path: PathBuf,
-    pub image_dir: PathBuf,
+    pub storage: LibraryStorage,
+    pub attachments: AttachmentStore,
+    pub startup_problem: Mutex<Option<String>>,
 }
 
 impl AppState {
-    fn save(&self) {
-        let data = self.data.lock().unwrap();
-        let json = serde_json::to_string_pretty(&*data).unwrap();
-        let _ = fs::write(&self.data_path, json);
+    fn ensure_ready(&self) -> Result<(), String> {
+        let problem = self
+            .startup_problem
+            .lock()
+            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+        if let Some(problem) = problem.as_ref() {
+            return Err(format!(
+                "The library needs recovery before it can be used: {problem}"
+            ));
+        }
+        Ok(())
     }
 
-    fn load(data_path: &PathBuf) -> AppData {
-        if data_path.exists() {
-            let content = fs::read_to_string(data_path).unwrap_or_default();
-            serde_json::from_str(&content).unwrap_or_default()
-        } else {
-            AppData::default()
+    fn ensure_recovery_needed(&self) -> Result<(), String> {
+        let problem = self
+            .startup_problem
+            .lock()
+            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+        if problem.is_none() {
+            return Err("The library is already healthy; recovery is not needed".to_string());
+        }
+        Ok(())
+    }
+
+    fn save(&self) -> Result<(), String> {
+        self.ensure_ready()?;
+        let mut data = self
+            .data
+            .lock()
+            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+        if let Err(error) = self.storage.save(&data) {
+            if let Ok(persisted_data) = self.storage.reload() {
+                *data = persisted_data;
+            }
+            return Err(error.to_string());
+        }
+        Ok(())
+    }
+
+    fn folders(&self) -> Result<Vec<Folder>, String> {
+        self.ensure_ready()?;
+        self.data
+            .lock()
+            .map(|data| data.folders.clone())
+            .map_err(|_| "The prompt library is temporarily unavailable".to_string())
+    }
+
+    fn discard_attachments(&self, candidates: &[String]) -> Result<usize, String> {
+        let data = self
+            .data
+            .lock()
+            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+        self.attachments
+            .discard_unreferenced(candidates, &data)
+            .map_err(|error| error.to_string())
+    }
+
+    fn cleanup_after_change(&self, candidates: &[String]) {
+        if let Err(error) = self.discard_attachments(candidates) {
+            eprintln!("Could not clean up unused attachments: {error}");
         }
     }
+}
+
+#[derive(Serialize)]
+struct LibraryStatus {
+    ready: bool,
+    problem: Option<String>,
+    automatic_backup_available: bool,
+}
+
+#[derive(Serialize)]
+struct RecoveryResult {
+    source: String,
+    preserved_database: Option<String>,
+}
+
+#[tauri::command]
+fn get_library_status(state: State<'_, AppState>) -> Result<LibraryStatus, String> {
+    let problem = state
+        .startup_problem
+        .lock()
+        .map_err(|_| "The prompt library is temporarily unavailable".to_string())?
+        .clone();
+    Ok(LibraryStatus {
+        ready: problem.is_none(),
+        problem,
+        automatic_backup_available: state.storage.has_recoverable_automatic_backup(),
+    })
+}
+
+#[tauri::command]
+fn get_library_health(state: State<'_, AppState>) -> Result<LibraryHealth, String> {
+    state.ensure_ready()?;
+    let data = state
+        .data
+        .lock()
+        .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+    let result = state
+        .storage
+        .health(&data, state.attachments.directory())
+        .map_err(|error| error.to_string());
+    if let Err(error) = &result {
+        *state
+            .startup_problem
+            .lock()
+            .map_err(|_| "The prompt library is temporarily unavailable".to_string())? =
+            Some(error.clone());
+    }
+    result
+}
+
+fn apply_recovery(
+    state: &State<'_, AppState>,
+    app: &AppHandle,
+    outcome: RecoveryOutcome,
+) -> Result<RecoveryResult, String> {
+    let mut data = outcome.data;
+    if configure_shortcut(app, &data.shortcut).is_err() {
+        data.shortcut = default_shortcut();
+        state
+            .storage
+            .save(&data)
+            .map_err(|error| error.to_string())?;
+        configure_shortcut(app, &data.shortcut)?;
+    }
+    *state
+        .data
+        .lock()
+        .map_err(|_| "The prompt library is temporarily unavailable".to_string())? = data;
+    *state
+        .startup_problem
+        .lock()
+        .map_err(|_| "The prompt library is temporarily unavailable".to_string())? = None;
+    let _ = app.emit("folders-changed", ());
+    Ok(RecoveryResult {
+        source: outcome.source,
+        preserved_database: outcome.preserved_database,
+    })
+}
+
+#[tauri::command]
+fn recover_latest_automatic_backup(
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> Result<RecoveryResult, String> {
+    state.ensure_recovery_needed()?;
+    state
+        .storage
+        .preserve_attachments_for_recovery(state.attachments.directory())
+        .map_err(|error| error.to_string())?;
+    let outcome = state
+        .storage
+        .recover_latest_automatic_backup()
+        .map_err(|error| error.to_string())?;
+    apply_recovery(&state, &app, outcome)
+}
+
+#[tauri::command]
+fn start_fresh_library(
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> Result<RecoveryResult, String> {
+    state.ensure_recovery_needed()?;
+    state
+        .storage
+        .preserve_attachments_for_recovery(state.attachments.directory())
+        .map_err(|error| error.to_string())?;
+    let outcome = state
+        .storage
+        .start_fresh_for_recovery()
+        .map_err(|error| error.to_string())?;
+    apply_recovery(&state, &app, outcome)
 }
 
 // ─── Folder Commands ────────────────────────────────────────────
 
 #[tauri::command]
-fn get_folders(state: State<'_, AppState>) -> Vec<Folder> {
-    state.data.lock().unwrap().folders.clone()
+fn get_folders(state: State<'_, AppState>) -> Result<Vec<Folder>, String> {
+    state.folders()
 }
 
 #[tauri::command]
-fn create_folder(state: State<'_, AppState>, name: String) -> Vec<Folder> {
-    let mut data = state.data.lock().unwrap();
-    data.folders.push(Folder {
-        id: gen_id(),
-        name,
-        prompts: vec![],
-        color: String::new(),
-    });
-    drop(data);
-    state.save();
-    state.data.lock().unwrap().folders.clone()
+fn create_folder(state: State<'_, AppState>, name: String) -> Result<Vec<Folder>, String> {
+    let name = validate_text(name, "Folder name", 100)?;
+    {
+        let mut data = state
+            .data
+            .lock()
+            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+        data.folders.push(Folder {
+            id: gen_id(),
+            name,
+            prompts: vec![],
+            color: String::new(),
+        });
+    }
+    state.save()?;
+    state.folders()
 }
 
 #[tauri::command]
-fn rename_folder(state: State<'_, AppState>, id: String, name: String) -> Vec<Folder> {
-    let mut data = state.data.lock().unwrap();
-    if let Some(folder) = data.folders.iter_mut().find(|f| f.id == id) {
+fn rename_folder(
+    state: State<'_, AppState>,
+    id: String,
+    name: String,
+) -> Result<Vec<Folder>, String> {
+    let name = validate_text(name, "Folder name", 100)?;
+    {
+        let mut data = state
+            .data
+            .lock()
+            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+        let folder = data
+            .folders
+            .iter_mut()
+            .find(|folder| folder.id == id)
+            .ok_or_else(|| "That folder could not be found".to_string())?;
         folder.name = name;
     }
-    drop(data);
-    state.save();
-    state.data.lock().unwrap().folders.clone()
+    state.save()?;
+    state.folders()
 }
 
 #[tauri::command]
-fn delete_folder(state: State<'_, AppState>, id: String) -> Vec<Folder> {
-    let mut data = state.data.lock().unwrap();
-    data.folders.retain(|f| f.id != id);
-    drop(data);
-    state.save();
-    state.data.lock().unwrap().folders.clone()
+fn delete_folder(state: State<'_, AppState>, id: String) -> Result<Vec<Folder>, String> {
+    let removed_attachments = {
+        let mut data = state
+            .data
+            .lock()
+            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+        if data.folders.len() == 1 {
+            return Err("Keep at least one folder in your library".to_string());
+        }
+        let original_len = data.folders.len();
+        let removed_attachments = data
+            .folders
+            .iter()
+            .find(|folder| folder.id == id)
+            .map(|folder| {
+                folder
+                    .prompts
+                    .iter()
+                    .flat_map(|prompt| prompt.images.iter().cloned())
+                    .collect::<Vec<_>>()
+            })
+            .ok_or_else(|| "That folder could not be found".to_string())?;
+        data.folders.retain(|folder| folder.id != id);
+        if data.folders.len() == original_len {
+            return Err("That folder could not be found".to_string());
+        }
+        removed_attachments
+    };
+    state.save()?;
+    state.cleanup_after_change(&removed_attachments);
+    state.folders()
 }
 
 // ─── Prompt Commands ────────────────────────────────────────────
@@ -287,22 +481,34 @@ fn create_prompt(
     text: String,
     tags: Vec<String>,
     images: Vec<String>,
-) -> Vec<Folder> {
-    let mut data = state.data.lock().unwrap();
-    if let Some(folder) = data.folders.iter_mut().find(|f| f.id == folder_id) {
+) -> Result<Vec<Folder>, String> {
+    let name = validate_text(name, "Prompt name", 200)?;
+    let text = validate_text(text, "Prompt text", 100_000)?;
+    validate_attachment_names(&images)?;
+    let timestamp = now_iso();
+    {
+        let mut data = state
+            .data
+            .lock()
+            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+        let folder = data
+            .folders
+            .iter_mut()
+            .find(|folder| folder.id == folder_id)
+            .ok_or_else(|| "Choose a folder before saving this prompt".to_string())?;
         folder.prompts.push(Prompt {
             id: gen_id(),
             name,
             text,
             tags,
             images,
-            created_at: now_iso(),
+            created_at: timestamp.clone(),
+            updated_at: timestamp,
             favorite: false,
         });
     }
-    drop(data);
-    state.save();
-    state.data.lock().unwrap().folders.clone()
+    state.save()?;
+    state.folders()
 }
 
 #[tauri::command]
@@ -314,19 +520,36 @@ fn update_prompt(
     text: String,
     tags: Vec<String>,
     images: Vec<String>,
-) -> Vec<Folder> {
-    let mut data = state.data.lock().unwrap();
-    if let Some(folder) = data.folders.iter_mut().find(|f| f.id == folder_id) {
-        if let Some(prompt) = folder.prompts.iter_mut().find(|p| p.id == prompt_id) {
-            prompt.name = name;
-            prompt.text = text;
-            prompt.tags = tags;
-            prompt.images = images;
-        }
-    }
-    drop(data);
-    state.save();
-    state.data.lock().unwrap().folders.clone()
+) -> Result<Vec<Folder>, String> {
+    let name = validate_text(name, "Prompt name", 200)?;
+    let text = validate_text(text, "Prompt text", 100_000)?;
+    validate_attachment_names(&images)?;
+    let previous_images = {
+        let mut data = state
+            .data
+            .lock()
+            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+        let folder = data
+            .folders
+            .iter_mut()
+            .find(|folder| folder.id == folder_id)
+            .ok_or_else(|| "That folder could not be found".to_string())?;
+        let prompt = folder
+            .prompts
+            .iter_mut()
+            .find(|prompt| prompt.id == prompt_id)
+            .ok_or_else(|| "That prompt could not be found".to_string())?;
+        let previous_images = prompt.images.clone();
+        prompt.name = name;
+        prompt.text = text;
+        prompt.tags = tags;
+        prompt.images = images;
+        prompt.updated_at = now_iso();
+        previous_images
+    };
+    state.save()?;
+    state.cleanup_after_change(&previous_images);
+    state.folders()
 }
 
 #[tauri::command]
@@ -334,14 +557,27 @@ fn delete_prompt(
     state: State<'_, AppState>,
     folder_id: String,
     prompt_id: String,
-) -> Vec<Folder> {
-    let mut data = state.data.lock().unwrap();
-    if let Some(folder) = data.folders.iter_mut().find(|f| f.id == folder_id) {
-        folder.prompts.retain(|p| p.id != prompt_id);
-    }
-    drop(data);
-    state.save();
-    state.data.lock().unwrap().folders.clone()
+) -> Result<Vec<Folder>, String> {
+    let removed_images = {
+        let mut data = state
+            .data
+            .lock()
+            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+        let folder = data
+            .folders
+            .iter_mut()
+            .find(|folder| folder.id == folder_id)
+            .ok_or_else(|| "That folder could not be found".to_string())?;
+        let prompt_index = folder
+            .prompts
+            .iter()
+            .position(|prompt| prompt.id == prompt_id)
+            .ok_or_else(|| "That prompt could not be found".to_string())?;
+        folder.prompts.remove(prompt_index).images
+    };
+    state.save()?;
+    state.cleanup_after_change(&removed_images);
+    state.folders()
 }
 
 #[tauri::command]
@@ -350,27 +586,59 @@ fn move_prompt(
     from_folder_id: String,
     to_folder_id: String,
     prompt_id: String,
-) -> Vec<Folder> {
-    let mut data = state.data.lock().unwrap();
-    let prompt = {
-        if let Some(from) = data.folders.iter_mut().find(|f| f.id == from_folder_id) {
-            if let Some(idx) = from.prompts.iter().position(|p| p.id == prompt_id) {
-                Some(from.prompts.remove(idx))
-            } else {
-                None
-            }
-        } else {
-            None
-        }
-    };
-    if let Some(p) = prompt {
-        if let Some(to) = data.folders.iter_mut().find(|f| f.id == to_folder_id) {
-            to.prompts.push(p);
-        }
+) -> Result<Vec<Folder>, String> {
+    if from_folder_id == to_folder_id {
+        return state.folders();
     }
-    drop(data);
-    state.save();
-    state.data.lock().unwrap().folders.clone()
+
+    {
+        let mut data = state
+            .data
+            .lock()
+            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+        let from_index = data
+            .folders
+            .iter()
+            .position(|folder| folder.id == from_folder_id)
+            .ok_or_else(|| "The original folder could not be found".to_string())?;
+        let to_index = data
+            .folders
+            .iter()
+            .position(|folder| folder.id == to_folder_id)
+            .ok_or_else(|| "The destination folder could not be found".to_string())?;
+        let prompt_index = data.folders[from_index]
+            .prompts
+            .iter()
+            .position(|prompt| prompt.id == prompt_id)
+            .ok_or_else(|| "That prompt could not be found".to_string())?;
+        let prompt = data.folders[from_index].prompts.remove(prompt_index);
+        data.folders[to_index].prompts.push(prompt);
+    }
+    state.save()?;
+    state.folders()
+}
+
+fn validate_text(value: String, label: &str, maximum_length: usize) -> Result<String, String> {
+    let value = value.trim().to_string();
+    if value.is_empty() {
+        return Err(format!("{label} cannot be empty"));
+    }
+    if value.chars().count() > maximum_length {
+        return Err(format!(
+            "{label} is too long; keep it under {maximum_length} characters"
+        ));
+    }
+    Ok(value)
+}
+
+fn validate_attachment_names(images: &[String]) -> Result<(), String> {
+    if images.len() > 50 {
+        return Err("Keep no more than 50 images on one prompt".to_string());
+    }
+    if images.iter().any(|filename| !valid_filename(filename)) {
+        return Err("One of the attachment names is not valid".to_string());
+    }
+    Ok(())
 }
 
 // ─── Image Commands ─────────────────────────────────────────────
@@ -382,53 +650,37 @@ pub struct ImageResult {
 }
 
 #[tauri::command]
-fn save_image(state: State<'_, AppState>, data_url: String) -> Option<ImageResult> {
-    // Parse data URL: data:image/png;base64,...
-    let parts: Vec<&str> = data_url.splitn(2, ",").collect();
-    if parts.len() != 2 {
-        return None;
+fn save_image(state: State<'_, AppState>, data_url: String) -> Result<ImageResult, String> {
+    let (header, encoded) = data_url
+        .split_once(',')
+        .ok_or_else(|| "The pasted image data is not valid".to_string())?;
+    if !header.starts_with("data:image/") || !header.ends_with(";base64") {
+        return Err("The pasted content is not a supported image".to_string());
     }
-    let header = parts[0]; // data:image/png;base64
-    let b64_data = parts[1];
-
-    let ext = if header.contains("png") {
-        "png"
-    } else if header.contains("jpeg") || header.contains("jpg") {
-        "jpg"
-    } else if header.contains("gif") {
-        "gif"
-    } else if header.contains("webp") {
-        "webp"
-    } else {
-        "png"
-    };
-
-    let id = gen_id();
-    let filename = format!("{}.{}", id, ext);
-    let filepath = state.image_dir.join(&filename);
-
-    match BASE64.decode(b64_data) {
-        Ok(bytes) => {
-            let _ = fs::write(&filepath, &bytes);
-            Some(ImageResult {
-                filename,
-                data_url,
-            })
-        }
-        Err(_) => None,
+    if encoded.len() > (MAX_IMAGE_BYTES * 4 / 3) + 8 {
+        return Err("Images must be smaller than 25 MB".to_string());
     }
+    let bytes = BASE64
+        .decode(encoded)
+        .map_err(|_| "The pasted image data is not valid".to_string())?;
+    image_result_from_bytes(&state.attachments, &bytes)
 }
 
 #[tauri::command]
-fn get_image_path(state: State<'_, AppState>, filename: String) -> String {
-    state.image_dir.join(filename).to_string_lossy().to_string()
+fn get_image_path(state: State<'_, AppState>, filename: String) -> Result<String, String> {
+    if !valid_filename(&filename) {
+        return Err("That attachment name is not valid".to_string());
+    }
+    Ok(state
+        .attachments
+        .directory()
+        .join(filename)
+        .to_string_lossy()
+        .to_string())
 }
 
 #[tauri::command]
-fn select_images(
-    state: State<'_, AppState>,
-    app: AppHandle,
-) -> Result<Vec<ImageResult>, String> {
+fn select_images(state: State<'_, AppState>, app: AppHandle) -> Result<Vec<ImageResult>, String> {
     use tauri_plugin_dialog::DialogExt;
 
     let file_response = app
@@ -437,43 +689,58 @@ fn select_images(
         .add_filter("Images", &["png", "jpg", "jpeg", "gif", "webp", "bmp"])
         .blocking_pick_files();
 
-    let mut results = Vec::new();
-
-    if let Some(files) = file_response {
-        for file in files {
-            if let Some(path) = file.into_path().ok() {
-                if let Ok(data) = fs::read(&path) {
-                    let ext = path
-                        .extension()
-                        .and_then(|e| e.to_str())
-                        .unwrap_or("png");
-                    let mime = match ext {
-                        "jpg" | "jpeg" => "jpeg",
-                        other => other,
-                    };
-
-                    let b64 = BASE64.encode(&data);
-                    let data_url = format!("data:image/{};base64,{}", mime, b64);
-
-                    let id = gen_id();
-                    let filename = format!("{}.{}", id, ext);
-                    let dest = state.image_dir.join(&filename);
-                    let _ = fs::copy(&path, &dest);
-
-                    results.push(ImageResult {
-                        filename,
-                        data_url,
-                    });
-                }
-            }
-        }
+    let Some(files) = file_response else {
+        return Ok(Vec::new());
+    };
+    if files.len() > 20 {
+        return Err("Choose no more than 20 images at a time".to_string());
     }
 
-    Ok(results)
+    let mut selected = Vec::new();
+    let mut total_bytes = 0_u64;
+    for file in files {
+        let path = file
+            .into_path()
+            .map_err(|error| format!("A selected image is not available: {error}"))?;
+        let size = fs::metadata(&path)
+            .map_err(|error| format!("Could not inspect '{}': {error}", path.display()))?
+            .len();
+        if size > MAX_IMAGE_BYTES as u64 {
+            return Err(format!(
+                "'{}' is larger than the 25 MB image limit",
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("A selected image")
+            ));
+        }
+        total_bytes = total_bytes.saturating_add(size);
+        if total_bytes > 50 * 1024 * 1024 {
+            return Err("Choose images totalling no more than 50 MB at a time".to_string());
+        }
+        let bytes = fs::read(&path)
+            .map_err(|error| format!("Could not read '{}': {error}", path.display()))?;
+        AttachmentStore::validate(&bytes).map_err(|error| {
+            format!(
+                "'{}' could not be added: {error}",
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("A selected image")
+            )
+        })?;
+        selected.push(bytes);
+    }
+
+    selected
+        .iter()
+        .map(|bytes| image_result_from_bytes(&state.attachments, bytes))
+        .collect()
 }
 
 #[tauri::command]
-fn read_clipboard_image(state: State<'_, AppState>, app: AppHandle) -> Option<ImageResult> {
+fn read_clipboard_image(
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> Result<Option<ImageResult>, String> {
     use tauri_plugin_clipboard_manager::ClipboardExt;
 
     if let Ok(image) = app.clipboard().read_image() {
@@ -493,24 +760,36 @@ fn read_clipboard_image(state: State<'_, AppState>, app: AppHandle) -> Option<Im
         }
 
         if png_buf.is_empty() {
-            return None;
+            return Err("The clipboard image could not be encoded".to_string());
         }
-
-        let b64 = BASE64.encode(&png_buf);
-        let data_url = format!("data:image/png;base64,{}", b64);
-
-        let id = gen_id();
-        let filename = format!("{}.png", id);
-        let filepath = state.image_dir.join(&filename);
-        let _ = fs::write(&filepath, &png_buf);
-
-        Some(ImageResult {
-            filename,
-            data_url,
-        })
+        image_result_from_bytes(&state.attachments, &png_buf).map(Some)
     } else {
-        None
+        Ok(None)
     }
+}
+
+fn image_result_from_bytes(
+    attachments: &AttachmentStore,
+    bytes: &[u8],
+) -> Result<ImageResult, String> {
+    let stored = attachments
+        .store(bytes)
+        .map_err(|error| error.to_string())?;
+    Ok(ImageResult {
+        filename: stored.filename,
+        data_url: format!("data:{};base64,{}", stored.mime_type, BASE64.encode(bytes)),
+    })
+}
+
+#[tauri::command]
+fn discard_attachments(
+    state: State<'_, AppState>,
+    filenames: Vec<String>,
+) -> Result<usize, String> {
+    if filenames.len() > 200 {
+        return Err("Too many attachments were selected for cleanup".to_string());
+    }
+    state.discard_attachments(&filenames)
 }
 
 // ─── Clipboard ──────────────────────────────────────────────────
@@ -521,18 +800,18 @@ fn copy_to_clipboard(app: AppHandle, text: String) -> bool {
     app.clipboard().write_text(text).is_ok()
 }
 
-// ─── Theme ──────────────────────────────────────────────────────
-
 #[tauri::command]
-fn get_theme(state: State<'_, AppState>) -> String {
-    state.data.lock().unwrap().theme.clone()
-}
-
-#[tauri::command]
-fn set_theme(state: State<'_, AppState>, theme: String) -> String {
-    state.data.lock().unwrap().theme = theme.clone();
-    state.save();
-    theme
+fn set_theme(state: State<'_, AppState>, theme: String) -> Result<String, String> {
+    if theme != "dark" && theme != "light" {
+        return Err("Choose either the light or dark theme".to_string());
+    }
+    state
+        .data
+        .lock()
+        .map_err(|_| "The prompt library is temporarily unavailable".to_string())?
+        .theme = theme.clone();
+    state.save()?;
+    Ok(theme)
 }
 
 // ─── Settings Commands ──────────────────────────────────────────
@@ -569,81 +848,158 @@ fn snapshot_settings(data: &AppData) -> Settings {
 }
 
 #[tauri::command]
-fn get_settings(state: State<'_, AppState>) -> Settings {
-    let data = state.data.lock().unwrap();
-    snapshot_settings(&data)
+fn get_settings(state: State<'_, AppState>) -> Result<Settings, String> {
+    state.ensure_ready()?;
+    let data = state
+        .data
+        .lock()
+        .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+    Ok(snapshot_settings(&data))
 }
 
 #[tauri::command]
-fn set_shortcut(state: State<'_, AppState>, app: AppHandle, shortcut: String) -> Result<(), String> {
-    use tauri_plugin_global_shortcut::GlobalShortcutExt;
-
-    // Unregister all existing shortcuts
-    let _ = app.global_shortcut().unregister_all();
-
-    // Register the new shortcut
-    let app_handle = app.clone();
-    let parsed: tauri_plugin_global_shortcut::Shortcut = shortcut.parse().map_err(|e| format!("{:?}", e))?;
-    app.global_shortcut()
-        .on_shortcut(parsed, move |_app, _shortcut, event| {
-            if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
-                // Emit event instead of directly creating window to avoid deadlock
-                let _ = app_handle.emit("open-quicksave", ());
-            }
-        })
-        .map_err(|e| e.to_string())?;
+fn set_shortcut(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    shortcut: String,
+) -> Result<(), String> {
+    configure_shortcut(&app, &shortcut)?;
 
     // Save to data
-    state.data.lock().unwrap().shortcut = shortcut;
-    state.save();
+    state
+        .data
+        .lock()
+        .map_err(|_| "The prompt library is temporarily unavailable".to_string())?
+        .shortcut = shortcut;
+    state.save()?;
     Ok(())
 }
 
+fn configure_shortcut(app: &AppHandle, shortcut: &str) -> Result<(), String> {
+    use tauri_plugin_global_shortcut::GlobalShortcutExt;
+
+    // Parse before unregistering so an invalid replacement does not disable
+    // the shortcut that is already working.
+    let parsed: tauri_plugin_global_shortcut::Shortcut = shortcut
+        .parse()
+        .map_err(|error| format!("That shortcut is not valid: {error:?}"))?;
+    let _ = app.global_shortcut().unregister_all();
+
+    let app_handle = app.clone();
+    app.global_shortcut()
+        .on_shortcut(parsed, move |_app, _shortcut, event| {
+            if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                let _ = app_handle.emit("open-quicksave", ());
+            }
+        })
+        .map_err(|error| format!("The shortcut could not be registered: {error}"))
+}
+
+// ─── Backup and Restore ────────────────────────────────────────
+
 #[tauri::command]
-fn set_background_image(state: State<'_, AppState>, area: String, filename: String) -> Settings {
-    let settings = {
-        let mut data = state.data.lock().unwrap();
-        match area.as_str() {
-            "sidebar" => data.sidebar_background = filename,
-            "main" => data.main_background = filename,
-            _ => {}
-        }
-        snapshot_settings(&data)
+fn backup_library(
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> Result<Option<PortableBackupSummary>, String> {
+    use tauri_plugin_dialog::DialogExt;
+
+    let filename = format!(
+        "Prompt-Library-Backup-{}.promptlibrary.zip",
+        LibraryStorage::backup_date_for_filename(&now_iso())
+    );
+    let selected = app
+        .dialog()
+        .file()
+        .add_filter("Prompt Library backup", &["zip"])
+        .set_file_name(&filename)
+        .blocking_save_file();
+    let Some(selected) = selected else {
+        return Ok(None);
     };
-    state.save();
-    settings
+    let destination = selected
+        .into_path()
+        .map_err(|error| format!("The selected backup location is not available: {error}"))?;
+    let data = state
+        .data
+        .lock()
+        .map_err(|_| "The prompt library is temporarily unavailable".to_string())?
+        .clone();
+    state
+        .storage
+        .export_portable(&destination, &data, state.attachments.directory())
+        .map(Some)
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
-fn set_glass_settings(
+fn restore_library(
     state: State<'_, AppState>,
-    _glass_mode: String,
-    surface_opacity: f32,
-    surface_brightness: f32,
-    card_opacity: f32,
-    glass_blur: f32,
-    background_visibility: f32,
-    accent_color: String,
-) -> Settings {
-    let settings = {
-        let mut data = state.data.lock().unwrap();
-        data.glass_mode = "apple".into();
-        data.surface_opacity = surface_opacity.clamp(0.08, 0.98);
-        data.surface_brightness = surface_brightness.clamp(0.72, 1.38);
-        data.card_opacity = card_opacity.clamp(0.18, 0.96);
-        data.glass_blur = glass_blur.clamp(6.0, 26.0);
-        data.background_visibility = background_visibility.clamp(0.0, 1.0);
-        data.accent_color = normalize_accent_color(&accent_color);
-        snapshot_settings(&data)
+    app: AppHandle,
+) -> Result<Option<PortableBackupSummary>, String> {
+    use tauri_plugin_dialog::DialogExt;
+
+    let selected = app
+        .dialog()
+        .file()
+        .add_filter("Prompt Library backup", &["zip"])
+        .blocking_pick_file();
+    let Some(selected) = selected else {
+        return Ok(None);
     };
-    state.save();
-    settings
+    let source = selected
+        .into_path()
+        .map_err(|error| format!("The selected backup file is not available: {error}"))?;
+
+    let recovering_startup = state
+        .startup_problem
+        .lock()
+        .map_err(|_| "The prompt library is temporarily unavailable".to_string())?
+        .is_some();
+    if recovering_startup {
+        state
+            .storage
+            .preserve_attachments_for_recovery(state.attachments.directory())
+            .map_err(|error| error.to_string())?;
+        state
+            .storage
+            .preserve_database_for_recovery()
+            .map_err(|error| error.to_string())?;
+    }
+
+    let mut current_data = state
+        .data
+        .lock()
+        .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+    let outcome = state
+        .storage
+        .restore_portable(&source, &current_data, state.attachments.directory())
+        .map_err(|error| error.to_string())?;
+    *current_data = outcome.data;
+
+    if configure_shortcut(&app, &current_data.shortcut).is_err() {
+        current_data.shortcut = default_shortcut();
+        state
+            .storage
+            .save(&current_data)
+            .map_err(|error| error.to_string())?;
+        configure_shortcut(&app, &current_data.shortcut)?;
+    }
+
+    if recovering_startup {
+        *state
+            .startup_problem
+            .lock()
+            .map_err(|_| "The prompt library is temporarily unavailable".to_string())? = None;
+    }
+
+    let _ = app.emit("folders-changed", ());
+    Ok(Some(outcome.summary))
 }
 
-#[tauri::command]
-fn set_appearance_settings(
-    state: State<'_, AppState>,
-    _glass_mode: String,
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AppearanceSettingsInput {
     surface_opacity: f32,
     surface_brightness: f32,
     card_opacity: f32,
@@ -651,22 +1007,39 @@ fn set_appearance_settings(
     background_visibility: f32,
     accent_color: String,
     background_filename: String,
-) -> Settings {
-    let settings = {
-        let mut data = state.data.lock().unwrap();
+}
+
+#[tauri::command]
+fn set_appearance_settings(
+    state: State<'_, AppState>,
+    settings: AppearanceSettingsInput,
+) -> Result<Settings, String> {
+    if !settings.background_filename.is_empty() && !valid_filename(&settings.background_filename) {
+        return Err("That background attachment name is not valid".to_string());
+    }
+    let (settings, previous_backgrounds) = {
+        let mut data = state
+            .data
+            .lock()
+            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+        let previous_backgrounds = vec![
+            data.main_background.clone(),
+            data.sidebar_background.clone(),
+        ];
         data.glass_mode = "apple".into();
-        data.surface_opacity = surface_opacity.clamp(0.08, 0.98);
-        data.surface_brightness = surface_brightness.clamp(0.72, 1.38);
-        data.card_opacity = card_opacity.clamp(0.18, 0.96);
-        data.glass_blur = glass_blur.clamp(6.0, 26.0);
-        data.background_visibility = background_visibility.clamp(0.0, 1.0);
-        data.accent_color = normalize_accent_color(&accent_color);
-        data.main_background = background_filename.clone();
-        data.sidebar_background = background_filename;
-        snapshot_settings(&data)
+        data.surface_opacity = settings.surface_opacity.clamp(0.08, 0.98);
+        data.surface_brightness = settings.surface_brightness.clamp(0.72, 1.38);
+        data.card_opacity = settings.card_opacity.clamp(0.18, 0.96);
+        data.glass_blur = settings.glass_blur.clamp(6.0, 26.0);
+        data.background_visibility = settings.background_visibility.clamp(0.0, 1.0);
+        data.accent_color = normalize_accent_color(&settings.accent_color);
+        data.main_background = settings.background_filename.clone();
+        data.sidebar_background = settings.background_filename;
+        (snapshot_settings(&data), previous_backgrounds)
     };
-    state.save();
-    settings
+    state.save()?;
+    state.cleanup_after_change(&previous_backgrounds);
+    Ok(settings)
 }
 
 #[tauri::command]
@@ -687,18 +1060,14 @@ fn open_quicksave_window(app: &AppHandle) {
     }
 
     let build_quicksave = || {
-        WebviewWindowBuilder::new(
-            app,
-            "quicksave",
-            WebviewUrl::App("quicksave.html".into()),
-        )
-        .title("Quick Save")
-        .inner_size(460.0, 520.0)
-        .resizable(false)
-        .decorations(false)
-        .skip_taskbar(true)
-        .always_on_top(true)
-        .center()
+        WebviewWindowBuilder::new(app, "quicksave", WebviewUrl::App("quicksave.html".into()))
+            .title("Quick Save")
+            .inner_size(460.0, 520.0)
+            .resizable(false)
+            .decorations(false)
+            .skip_taskbar(true)
+            .always_on_top(true)
+            .center()
     };
 
     let builder = if let Some(icon) = app.default_window_icon().cloned() {
@@ -720,16 +1089,26 @@ fn toggle_favorite(
     state: State<'_, AppState>,
     folder_id: String,
     prompt_id: String,
-) -> Vec<Folder> {
-    let mut data = state.data.lock().unwrap();
-    if let Some(folder) = data.folders.iter_mut().find(|f| f.id == folder_id) {
-        if let Some(prompt) = folder.prompts.iter_mut().find(|p| p.id == prompt_id) {
-            prompt.favorite = !prompt.favorite;
-        }
+) -> Result<Vec<Folder>, String> {
+    {
+        let mut data = state
+            .data
+            .lock()
+            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+        let folder = data
+            .folders
+            .iter_mut()
+            .find(|folder| folder.id == folder_id)
+            .ok_or_else(|| "That folder could not be found".to_string())?;
+        let prompt = folder
+            .prompts
+            .iter_mut()
+            .find(|prompt| prompt.id == prompt_id)
+            .ok_or_else(|| "That prompt could not be found".to_string())?;
+        prompt.favorite = !prompt.favorite;
     }
-    drop(data);
-    state.save();
-    state.data.lock().unwrap().folders.clone()
+    state.save()?;
+    state.folders()
 }
 
 #[tauri::command]
@@ -737,38 +1116,56 @@ fn set_folder_color(
     state: State<'_, AppState>,
     id: String,
     color: String,
-) -> Vec<Folder> {
-    let mut data = state.data.lock().unwrap();
-    if let Some(folder) = data.folders.iter_mut().find(|f| f.id == id) {
+) -> Result<Vec<Folder>, String> {
+    if !(color.is_empty()
+        || (color.len() == 7
+            && color.starts_with('#')
+            && color[1..]
+                .chars()
+                .all(|character| character.is_ascii_hexdigit())))
+    {
+        return Err("Choose a valid folder colour".to_string());
+    }
+    {
+        let mut data = state
+            .data
+            .lock()
+            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+        let folder = data
+            .folders
+            .iter_mut()
+            .find(|folder| folder.id == id)
+            .ok_or_else(|| "That folder could not be found".to_string())?;
         folder.color = color;
     }
-    drop(data);
-    state.save();
-    state.data.lock().unwrap().folders.clone()
+    state.save()?;
+    state.folders()
 }
 
 #[tauri::command]
 fn reorder_folders(
     state: State<'_, AppState>,
     folder_ids: Vec<String>,
-) -> Vec<Folder> {
-    let mut data = state.data.lock().unwrap();
-    let mut reordered: Vec<Folder> = Vec::new();
-    for id in &folder_ids {
-        if let Some(pos) = data.folders.iter().position(|f| &f.id == id) {
-            reordered.push(data.folders.remove(pos));
+) -> Result<Vec<Folder>, String> {
+    {
+        let mut data = state
+            .data
+            .lock()
+            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+        let mut reordered: Vec<Folder> = Vec::new();
+        for id in &folder_ids {
+            if let Some(position) = data.folders.iter().position(|folder| &folder.id == id) {
+                reordered.push(data.folders.remove(position));
+            }
         }
+        reordered.append(&mut data.folders);
+        data.folders = reordered;
     }
-    // Append any remaining folders not in the list
-    reordered.append(&mut data.folders);
-    data.folders = reordered;
-    drop(data);
-    state.save();
-    state.data.lock().unwrap().folders.clone()
+    state.save()?;
+    state.folders()
 }
 
 // ─── Window Controls ────────────────────────────────────────────
-
 
 #[tauri::command]
 fn window_minimize(app: AppHandle) {
@@ -796,11 +1193,6 @@ fn window_close(app: AppHandle) {
     }
 }
 
-#[tauri::command]
-fn app_quit(app: AppHandle) {
-    app.exit(0);
-}
-
 // ─── App Setup ──────────────────────────────────────────────────
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -808,26 +1200,45 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_fs::init())
-        .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--autostart"])))
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec!["--autostart"]),
+        ))
         .setup(|app| {
-            let app_data_dir = app.path().app_data_dir().expect("Failed to get app data dir");
-            let _ = fs::create_dir_all(&app_data_dir);
+            let app_data_dir = app
+                .path()
+                .app_data_dir()
+                .expect("Failed to get app data dir");
+            fs::create_dir_all(&app_data_dir)?;
 
-            let image_dir = app_data_dir.join("images");
-            let _ = fs::create_dir_all(&image_dir);
+            let attachments = AttachmentStore::new(app_data_dir.join("images"))?;
 
-            let data_path = app_data_dir.join("data.json");
-            let data = AppState::load(&data_path);
+            let (storage, data, startup_problem) =
+                match LibraryStorage::load_or_initialize(&app_data_dir) {
+                    Ok((storage, data)) => {
+                        if let Err(error) = attachments.cleanup_orphaned_content_files(&data) {
+                            eprintln!(
+                            "Could not clean up attachments left by an interrupted edit: {error}"
+                        );
+                        }
+                        (storage, data, None)
+                    }
+                    Err(error) => (
+                        LibraryStorage::for_directory(&app_data_dir),
+                        AppData::default(),
+                        Some(error.to_string()),
+                    ),
+                };
 
             let shortcut_str = data.shortcut.clone();
+            let library_ready = startup_problem.is_none();
 
             app.manage(AppState {
                 data: Mutex::new(data),
-                data_path,
-                image_dir,
+                storage,
+                attachments,
+                startup_problem: Mutex::new(startup_problem),
             });
 
             if let Some(window) = app.get_webview_window("main") {
@@ -844,23 +1255,26 @@ pub fn run() {
             let _tray = TrayIconBuilder::new()
                 .icon(app.default_window_icon().unwrap().clone())
                 .menu(&menu)
-                .tooltip("Prompt Library")
-                .on_menu_event(|app, event| {
-                    match event.id.as_ref() {
-                        "show" => {
-                            if let Some(window) = app.get_webview_window("main") {
-                                let _ = window.show();
-                                let _ = window.set_focus();
-                            }
+                .tooltip("Prompt Library Desktop")
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "show" => {
+                        if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.show();
+                            let _ = window.set_focus();
                         }
-                        "quit" => {
-                            app.exit(0);
-                        }
-                        _ => {}
                     }
+                    "quit" => {
+                        app.exit(0);
+                    }
+                    _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
                         let app = tray.app_handle();
                         if let Some(window) = app.get_webview_window("main") {
                             let _ = window.show();
@@ -873,13 +1287,19 @@ pub fn run() {
             // ─── Global Shortcut ───
             use tauri_plugin_global_shortcut::GlobalShortcutExt;
             let app_handle = app.handle().clone();
-            if let Ok(shortcut) = shortcut_str.parse::<tauri_plugin_global_shortcut::Shortcut>() {
-                let _ = app.global_shortcut().on_shortcut(shortcut, move |_app, _shortcut, event| {
-                    if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
-                        // Emit event instead of directly creating window to avoid deadlock
-                        let _ = app_handle.emit("open-quicksave", ());
-                    }
-                });
+            if library_ready {
+                if let Ok(shortcut) = shortcut_str.parse::<tauri_plugin_global_shortcut::Shortcut>()
+                {
+                    let _ = app.global_shortcut().on_shortcut(
+                        shortcut,
+                        move |_app, _shortcut, event| {
+                            if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                                // Emit event instead of directly creating window to avoid deadlock
+                                let _ = app_handle.emit("open-quicksave", ());
+                            }
+                        },
+                    );
+                }
             }
 
             // Listen for the quicksave event on the main thread
@@ -888,12 +1308,8 @@ pub fn run() {
                 open_quicksave_window(&app_handle2);
             });
 
-            // ─── Autostart: enable and hide on boot ───
-            use tauri_plugin_autostart::ManagerExt;
-            let autostart_manager = app.autolaunch();
-            let _ = autostart_manager.enable();
-
-            // If launched with --autostart flag, hide the main window
+            // Autostart is never enabled without the user's explicit choice.
+            // Continue to respect the flag for installations that enabled it previously.
             let args: Vec<String> = std::env::args().collect();
             if args.iter().any(|a| a == "--autostart") {
                 if let Some(window) = app.get_webview_window("main") {
@@ -904,6 +1320,10 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            get_library_status,
+            get_library_health,
+            recover_latest_automatic_backup,
+            start_fresh_library,
             get_folders,
             create_folder,
             rename_folder,
@@ -919,19 +1339,18 @@ pub fn run() {
             get_image_path,
             select_images,
             read_clipboard_image,
+            discard_attachments,
             copy_to_clipboard,
-            get_theme,
             set_theme,
             get_settings,
             set_shortcut,
-            set_background_image,
-            set_glass_settings,
             set_appearance_settings,
+            backup_library,
+            restore_library,
             close_quicksave,
             window_minimize,
             window_maximize,
             window_close,
-            app_quit,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

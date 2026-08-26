@@ -1,0 +1,1686 @@
+use crate::{
+    attachments::{valid_filename, validate_stored_image, MAX_IMAGE_BYTES},
+    AppData, Folder, Prompt,
+};
+use rusqlite::{params, Connection, Transaction};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeSet, HashSet};
+use std::fmt;
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
+
+const DATABASE_FILENAME: &str = "library.sqlite3";
+const LEGACY_FILENAME: &str = "data.json";
+const BACKUP_FORMAT: &str = "prompt-library-backup";
+const BACKUP_VERSION: u32 = 1;
+const BACKUPS_TO_KEEP: usize = 10;
+const PORTABLE_LIBRARY_ENTRY: &str = "library.json";
+const PORTABLE_ATTACHMENTS_PREFIX: &str = "attachments/";
+const MAX_PORTABLE_BACKUP_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_LIBRARY_JSON_BYTES: u64 = 50 * 1024 * 1024;
+const MAX_ARCHIVE_ENTRIES: usize = 100_001;
+
+#[derive(Debug)]
+pub struct StorageError {
+    message: String,
+}
+
+impl StorageError {
+    fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+
+    fn context(message: &str, error: impl fmt::Display) -> Self {
+        Self::new(format!("{message}: {error}"))
+    }
+}
+
+impl fmt::Display for StorageError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for StorageError {}
+
+impl From<rusqlite::Error> for StorageError {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::context("Database operation failed", error)
+    }
+}
+
+impl From<std::io::Error> for StorageError {
+    fn from(error: std::io::Error) -> Self {
+        Self::context("File operation failed", error)
+    }
+}
+
+impl From<serde_json::Error> for StorageError {
+    fn from(error: serde_json::Error) -> Self {
+        Self::context("Library data is not valid", error)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct LibraryStorage {
+    database_path: PathBuf,
+    legacy_path: PathBuf,
+    backup_dir: PathBuf,
+}
+
+#[derive(Serialize)]
+struct BackupEnvelope<'a> {
+    format: &'static str,
+    version: u32,
+    created_at: String,
+    data: &'a AppData,
+}
+
+#[derive(Deserialize)]
+struct OwnedBackupEnvelope {
+    format: String,
+    version: u32,
+    #[allow(dead_code)]
+    created_at: String,
+    data: AppData,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PortableBackupSummary {
+    pub path: String,
+    pub folder_count: usize,
+    pub prompt_count: usize,
+    pub attachment_count: usize,
+    pub missing_attachment_count: usize,
+}
+
+pub struct PortableRestoreOutcome {
+    pub data: AppData,
+    pub summary: PortableBackupSummary,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LibraryHealth {
+    pub database_ok: bool,
+    pub database_size_bytes: u64,
+    pub attachment_size_bytes: u64,
+    pub folder_count: usize,
+    pub prompt_count: usize,
+    pub attachment_count: usize,
+    pub missing_attachment_count: usize,
+    pub automatic_backup_count: usize,
+    pub latest_automatic_backup: Option<String>,
+}
+
+pub struct RecoveryOutcome {
+    pub data: AppData,
+    pub source: String,
+    pub preserved_database: Option<String>,
+}
+
+impl LibraryStorage {
+    pub fn for_directory(app_data_dir: &Path) -> Self {
+        Self {
+            database_path: app_data_dir.join(DATABASE_FILENAME),
+            legacy_path: app_data_dir.join(LEGACY_FILENAME),
+            backup_dir: app_data_dir.join("backups"),
+        }
+    }
+
+    pub fn backup_date_for_filename(created_at: &str) -> String {
+        let digits: String = created_at
+            .chars()
+            .filter(|character| character.is_ascii_digit())
+            .take(8)
+            .collect();
+        if digits.len() == 8 {
+            format!("{}-{}-{}", &digits[0..4], &digits[4..6], &digits[6..8])
+        } else {
+            "current".to_string()
+        }
+    }
+
+    pub fn load_or_initialize(app_data_dir: &Path) -> Result<(Self, AppData), StorageError> {
+        fs::create_dir_all(app_data_dir).map_err(|error| {
+            StorageError::context("Could not create the application data folder", error)
+        })?;
+
+        let storage = Self::for_directory(app_data_dir);
+
+        if storage.database_path.exists() {
+            let data = storage.load_database()?;
+            return Ok((storage, data));
+        }
+
+        let data = if storage.legacy_path.exists() {
+            storage.read_legacy_data()?
+        } else {
+            AppData::default()
+        };
+
+        storage.initialize_database(&data)?;
+        storage.write_backup(&data, &crate::now_iso())?;
+        Ok((storage, data))
+    }
+
+    pub fn save(&self, data: &AppData) -> Result<(), StorageError> {
+        Self::save_database_at(&self.database_path, data)?;
+
+        if let Err(error) = self.write_backup(data, &crate::now_iso()) {
+            eprintln!("Automatic backup failed: {error}");
+        }
+
+        Ok(())
+    }
+
+    pub fn reload(&self) -> Result<AppData, StorageError> {
+        self.load_database()
+    }
+
+    pub fn health(&self, data: &AppData, image_dir: &Path) -> Result<LibraryHealth, StorageError> {
+        self.check_integrity(true)?;
+        let referenced = Self::referenced_attachments(data);
+        let mut attachment_count = 0;
+        let mut missing_attachment_count = 0;
+        let mut attachment_size_bytes = 0_u64;
+        for filename in &referenced {
+            match fs::metadata(image_dir.join(filename)) {
+                Ok(metadata) if metadata.is_file() => {
+                    attachment_count += 1;
+                    attachment_size_bytes = attachment_size_bytes.saturating_add(metadata.len());
+                }
+                _ => missing_attachment_count += 1,
+            }
+        }
+        let backups = self.automatic_backup_paths()?;
+        Ok(LibraryHealth {
+            database_ok: true,
+            database_size_bytes: fs::metadata(&self.database_path)
+                .map(|metadata| metadata.len())
+                .unwrap_or(0),
+            attachment_size_bytes,
+            folder_count: data.folders.len(),
+            prompt_count: data.folders.iter().map(|folder| folder.prompts.len()).sum(),
+            attachment_count,
+            missing_attachment_count,
+            automatic_backup_count: backups.len(),
+            latest_automatic_backup: backups
+                .last()
+                .and_then(|path| path.file_name())
+                .and_then(|name| name.to_str())
+                .map(str::to_string),
+        })
+    }
+
+    pub fn has_recoverable_automatic_backup(&self) -> bool {
+        self.load_latest_automatic_backup().is_ok()
+    }
+
+    pub fn recover_latest_automatic_backup(&self) -> Result<RecoveryOutcome, StorageError> {
+        let (data, source) = self.load_latest_automatic_backup()?;
+        let preserved = self.replace_database_for_recovery(&data)?;
+        self.write_backup(&data, &crate::now_iso())?;
+        Ok(RecoveryOutcome {
+            data,
+            source: source.to_string_lossy().to_string(),
+            preserved_database: preserved.map(|path| path.to_string_lossy().to_string()),
+        })
+    }
+
+    pub fn start_fresh_for_recovery(&self) -> Result<RecoveryOutcome, StorageError> {
+        let data = AppData::default();
+        let preserved = self.replace_database_for_recovery(&data)?;
+        self.write_backup(&data, &crate::now_iso())?;
+        Ok(RecoveryOutcome {
+            data,
+            source: "A new empty library".to_string(),
+            preserved_database: preserved.map(|path| path.to_string_lossy().to_string()),
+        })
+    }
+
+    pub fn preserve_database_for_recovery(&self) -> Result<Option<PathBuf>, StorageError> {
+        if !self.database_path.exists() {
+            return Ok(None);
+        }
+        let recovery_dir = self
+            .database_path
+            .parent()
+            .ok_or_else(|| StorageError::new("The application data folder could not be located"))?
+            .join("recovery");
+        fs::create_dir_all(&recovery_dir).map_err(|error| {
+            StorageError::context("Could not create the recovery folder", error)
+        })?;
+        let destination = recovery_dir.join(format!(
+            "library-preserved-{}-{}.sqlite3",
+            Self::backup_timestamp(&crate::now_iso()),
+            &uuid::Uuid::new_v4().to_string()[..8]
+        ));
+        fs::rename(&self.database_path, &destination).map_err(|error| {
+            StorageError::context("Could not preserve the existing library database", error)
+        })?;
+        Ok(Some(destination))
+    }
+
+    pub fn preserve_attachments_for_recovery(
+        &self,
+        image_dir: &Path,
+    ) -> Result<Option<PathBuf>, StorageError> {
+        if !image_dir.exists() {
+            return Ok(None);
+        }
+        let files = fs::read_dir(image_dir)
+            .map_err(|error| StorageError::context("Could not inspect attachments", error))?
+            .filter_map(Result::ok)
+            .filter(|entry| entry.path().is_file())
+            .collect::<Vec<_>>();
+        if files.is_empty() {
+            return Ok(None);
+        }
+
+        let recovery_dir = self
+            .database_path
+            .parent()
+            .ok_or_else(|| StorageError::new("The application data folder could not be located"))?
+            .join("recovery");
+        fs::create_dir_all(&recovery_dir).map_err(|error| {
+            StorageError::context("Could not create the recovery folder", error)
+        })?;
+        let destination = recovery_dir.join(format!(
+            "attachments-preserved-{}-{}",
+            Self::backup_timestamp(&crate::now_iso()),
+            &uuid::Uuid::new_v4().to_string()[..8]
+        ));
+        let temporary =
+            recovery_dir.join(format!(".attachments-preserving-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&temporary).map_err(|error| {
+            StorageError::context("Could not prepare attachment recovery", error)
+        })?;
+        for entry in files {
+            let target = temporary.join(entry.file_name());
+            if let Err(error) = fs::copy(entry.path(), target) {
+                let _ = fs::remove_dir_all(&temporary);
+                return Err(StorageError::context(
+                    "Could not preserve an attachment for recovery",
+                    error,
+                ));
+            }
+        }
+        fs::rename(&temporary, &destination).map_err(|error| {
+            StorageError::context("Could not finish preserving attachments", error)
+        })?;
+        Ok(Some(destination))
+    }
+
+    pub fn export_portable(
+        &self,
+        destination: &Path,
+        data: &AppData,
+        image_dir: &Path,
+    ) -> Result<PortableBackupSummary, StorageError> {
+        let parent = destination
+            .parent()
+            .ok_or_else(|| StorageError::new("Choose a folder where the backup can be saved"))?;
+        fs::create_dir_all(parent)
+            .map_err(|error| StorageError::context("Could not open the backup folder", error))?;
+
+        let temporary = parent.join(format!(
+            ".prompt-library-export-{}.tmp",
+            uuid::Uuid::new_v4()
+        ));
+        let result = self.write_portable_archive(&temporary, data, image_dir);
+        let summary = match result {
+            Ok(summary) => summary,
+            Err(error) => {
+                let _ = fs::remove_file(&temporary);
+                return Err(error);
+            }
+        };
+
+        let previous = parent.join(format!(
+            ".prompt-library-previous-{}.tmp",
+            uuid::Uuid::new_v4()
+        ));
+        let replaced_existing = destination.exists();
+        if replaced_existing {
+            fs::rename(destination, &previous).map_err(|error| {
+                StorageError::context("Could not protect the existing backup file", error)
+            })?;
+        }
+        if let Err(error) = fs::rename(&temporary, destination) {
+            if replaced_existing {
+                let _ = fs::rename(&previous, destination);
+            }
+            return Err(StorageError::context(
+                "Could not finish saving the backup",
+                error,
+            ));
+        }
+        if replaced_existing {
+            let _ = fs::remove_file(&previous);
+        }
+
+        Ok(PortableBackupSummary {
+            path: destination.to_string_lossy().to_string(),
+            ..summary
+        })
+    }
+
+    pub fn restore_portable(
+        &self,
+        source: &Path,
+        current_data: &AppData,
+        image_dir: &Path,
+    ) -> Result<PortableRestoreOutcome, StorageError> {
+        let source_size = fs::metadata(source)
+            .map_err(|error| StorageError::context("Could not open the selected backup", error))?
+            .len();
+        if source_size > MAX_PORTABLE_BACKUP_BYTES {
+            return Err(StorageError::new(
+                "This backup is too large to restore safely (maximum 512 MB)",
+            ));
+        }
+
+        let app_data_dir = self
+            .database_path
+            .parent()
+            .ok_or_else(|| StorageError::new("The application data folder could not be located"))?;
+        let stage_root = app_data_dir.join(format!(".restore-stage-{}", uuid::Uuid::new_v4()));
+        let stage_images = stage_root.join("images");
+        fs::create_dir_all(&stage_images).map_err(|error| {
+            StorageError::context("Could not prepare the backup for restore", error)
+        })?;
+
+        let prepared = self.prepare_portable_restore(source, &stage_images);
+        let (data, mut summary) = match prepared {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                let _ = fs::remove_dir_all(&stage_root);
+                return Err(error);
+            }
+        };
+
+        fs::create_dir_all(&self.backup_dir).map_err(|error| {
+            StorageError::context("Could not create the safety backup folder", error)
+        })?;
+        let safety_backup = self.backup_dir.join(format!(
+            "before-restore-{}-{}.promptlibrary.zip",
+            Self::backup_timestamp(&crate::now_iso()),
+            &uuid::Uuid::new_v4().to_string()[..8]
+        ));
+        if let Err(error) = self.export_portable(&safety_backup, current_data, image_dir) {
+            let _ = fs::remove_dir_all(&stage_root);
+            return Err(StorageError::context(
+                "Restore was stopped because a safety backup could not be created",
+                error,
+            ));
+        }
+
+        let old_images =
+            app_data_dir.join(format!(".images-before-restore-{}", uuid::Uuid::new_v4()));
+        let had_images = image_dir.exists();
+        if had_images {
+            fs::rename(image_dir, &old_images).map_err(|error| {
+                StorageError::context("Could not protect the current attachments", error)
+            })?;
+        }
+
+        if let Err(error) = fs::rename(&stage_images, image_dir) {
+            if had_images {
+                let _ = fs::rename(&old_images, image_dir);
+            }
+            let _ = fs::remove_dir_all(&stage_root);
+            return Err(StorageError::context(
+                "Could not install the restored attachments",
+                error,
+            ));
+        }
+
+        if let Err(error) = Self::save_database_at(&self.database_path, &data) {
+            let _ = fs::remove_dir_all(image_dir);
+            if had_images {
+                let _ = fs::rename(&old_images, image_dir);
+            } else {
+                let _ = fs::create_dir_all(image_dir);
+            }
+            let _ = fs::remove_dir_all(&stage_root);
+            return Err(StorageError::context(
+                "The restored library could not be saved; your previous library is still active",
+                error,
+            ));
+        }
+
+        if had_images {
+            if let Err(error) = fs::remove_dir_all(&old_images) {
+                eprintln!("Could not clean up attachments from before restore: {error}");
+            }
+        }
+        let _ = fs::remove_dir_all(&stage_root);
+        summary.path = source.to_string_lossy().to_string();
+
+        Ok(PortableRestoreOutcome { data, summary })
+    }
+
+    fn write_portable_archive(
+        &self,
+        destination: &Path,
+        data: &AppData,
+        image_dir: &Path,
+    ) -> Result<PortableBackupSummary, StorageError> {
+        let file = File::create(destination)
+            .map_err(|error| StorageError::context("Could not create the backup file", error))?;
+        let mut archive = ZipWriter::new(file);
+        let options = SimpleFileOptions::default()
+            .compression_method(CompressionMethod::Deflated)
+            .unix_permissions(0o600);
+        let envelope = BackupEnvelope {
+            format: BACKUP_FORMAT,
+            version: BACKUP_VERSION,
+            created_at: crate::now_iso(),
+            data,
+        };
+        let library_json = serde_json::to_vec_pretty(&envelope)?;
+        archive
+            .start_file(PORTABLE_LIBRARY_ENTRY, options)
+            .map_err(|error| StorageError::context("Could not start the backup", error))?;
+        archive
+            .write_all(&library_json)
+            .map_err(|error| StorageError::context("Could not write the library backup", error))?;
+
+        let referenced = Self::referenced_attachments(data);
+        let mut attachment_count = 0;
+        let mut missing_attachment_count = 0;
+        let mut total_archive_data = library_json.len() as u64;
+        for filename in referenced {
+            if !valid_filename(&filename) {
+                missing_attachment_count += 1;
+                continue;
+            }
+            let path = image_dir.join(&filename);
+            let metadata = match fs::metadata(&path) {
+                Ok(metadata) if metadata.is_file() => metadata,
+                _ => {
+                    missing_attachment_count += 1;
+                    continue;
+                }
+            };
+            if metadata.len() > MAX_IMAGE_BYTES as u64 {
+                return Err(StorageError::new(format!(
+                    "The attachment '{filename}' is larger than the 25 MB backup limit"
+                )));
+            }
+            let bytes = match fs::read(&path) {
+                Ok(bytes) if validate_stored_image(&filename, &bytes).is_ok() => bytes,
+                _ => {
+                    missing_attachment_count += 1;
+                    continue;
+                }
+            };
+            total_archive_data = total_archive_data.saturating_add(metadata.len());
+            if total_archive_data > MAX_PORTABLE_BACKUP_BYTES {
+                return Err(StorageError::new(
+                    "This library is larger than the 512 MB portable backup limit",
+                ));
+            }
+            archive
+                .start_file(format!("{PORTABLE_ATTACHMENTS_PREFIX}{filename}"), options)
+                .map_err(|error| {
+                    StorageError::context("Could not add an attachment to the backup", error)
+                })?;
+            archive.write_all(&bytes).map_err(|error| {
+                StorageError::context("Could not copy an attachment into the backup", error)
+            })?;
+            attachment_count += 1;
+        }
+
+        let mut file = archive
+            .finish()
+            .map_err(|error| StorageError::context("Could not finish the backup archive", error))?;
+        file.flush()
+            .map_err(|error| StorageError::context("Could not flush the backup archive", error))?;
+        file.sync_all()
+            .map_err(|error| StorageError::context("Could not safely save the backup", error))?;
+
+        Ok(PortableBackupSummary {
+            path: String::new(),
+            folder_count: data.folders.len(),
+            prompt_count: data.folders.iter().map(|folder| folder.prompts.len()).sum(),
+            attachment_count,
+            missing_attachment_count,
+        })
+    }
+
+    fn prepare_portable_restore(
+        &self,
+        source: &Path,
+        stage_images: &Path,
+    ) -> Result<(AppData, PortableBackupSummary), StorageError> {
+        let file = File::open(source)
+            .map_err(|error| StorageError::context("Could not read the selected backup", error))?;
+        let mut archive = ZipArchive::new(file).map_err(|error| {
+            StorageError::context("This file is not a valid Prompt Library backup", error)
+        })?;
+        if archive.is_empty() || archive.len() > MAX_ARCHIVE_ENTRIES {
+            return Err(StorageError::new(
+                "This backup contains an unsafe number of files",
+            ));
+        }
+        let mut library_entry_count = 0;
+        for index in 0..archive.len() {
+            let entry = archive.by_index(index).map_err(|error| {
+                StorageError::context("Could not inspect the backup archive", error)
+            })?;
+            if entry.name() == PORTABLE_LIBRARY_ENTRY {
+                library_entry_count += 1;
+            }
+        }
+        if library_entry_count != 1 {
+            return Err(StorageError::new(
+                "This backup must contain exactly one library.json file",
+            ));
+        }
+
+        let envelope: OwnedBackupEnvelope = {
+            let mut library_file = archive.by_name(PORTABLE_LIBRARY_ENTRY).map_err(|_| {
+                StorageError::new("This backup does not contain a library.json file")
+            })?;
+            if library_file.size() > MAX_LIBRARY_JSON_BYTES {
+                return Err(StorageError::new(
+                    "The library data in this backup is too large",
+                ));
+            }
+            let mut library_json = Vec::with_capacity(library_file.size() as usize);
+            library_file
+                .read_to_end(&mut library_json)
+                .map_err(|error| {
+                    StorageError::context("Could not read the backup library", error)
+                })?;
+            serde_json::from_slice(&library_json).map_err(|error| {
+                StorageError::context("The backup library data is not valid", error)
+            })?
+        };
+        if envelope.format != BACKUP_FORMAT {
+            return Err(StorageError::new(
+                "This file was not created by Prompt Library Desktop",
+            ));
+        }
+        if envelope.version != BACKUP_VERSION {
+            let detail = if envelope.version > BACKUP_VERSION {
+                "a newer app version"
+            } else {
+                "an unsupported older app version"
+            };
+            return Err(StorageError::new(format!(
+                "This backup was created by {detail} (backup version {})",
+                envelope.version
+            )));
+        }
+
+        let mut data = envelope.data;
+        Self::validate_and_normalize_data(&mut data)?;
+        let referenced = Self::referenced_attachments(&data);
+        let mut restored_names = HashSet::new();
+        let mut total_uncompressed = 0_u64;
+
+        for index in 0..archive.len() {
+            let mut entry = archive.by_index(index).map_err(|error| {
+                StorageError::context("Could not inspect a file in the backup", error)
+            })?;
+            let name = entry.name().to_string();
+            if name == PORTABLE_LIBRARY_ENTRY {
+                continue;
+            }
+            let Some(filename) = name.strip_prefix(PORTABLE_ATTACHMENTS_PREFIX) else {
+                return Err(StorageError::new(format!(
+                    "The backup contains an unexpected file: {name}"
+                )));
+            };
+            if entry.is_dir() || !valid_filename(filename) {
+                return Err(StorageError::new(
+                    "The backup contains an invalid attachment path",
+                ));
+            }
+            if !referenced.contains(filename) {
+                return Err(StorageError::new(format!(
+                    "The backup contains an attachment that is not used by the library: {filename}"
+                )));
+            }
+            if !restored_names.insert(filename.to_string()) {
+                return Err(StorageError::new(
+                    "The backup contains the same attachment more than once",
+                ));
+            }
+            if entry.size() > MAX_IMAGE_BYTES as u64 {
+                return Err(StorageError::new(format!(
+                    "The attachment '{filename}' exceeds the 25 MB restore limit"
+                )));
+            }
+            total_uncompressed = total_uncompressed.saturating_add(entry.size());
+            if total_uncompressed > MAX_PORTABLE_BACKUP_BYTES {
+                return Err(StorageError::new(
+                    "The expanded backup exceeds the 512 MB restore limit",
+                ));
+            }
+
+            let mut bytes = Vec::with_capacity(entry.size() as usize);
+            entry.read_to_end(&mut bytes).map_err(|error| {
+                StorageError::context("Could not read a restored attachment", error)
+            })?;
+            validate_stored_image(filename, &bytes).map_err(|error| {
+                StorageError::context(
+                    &format!("The backup attachment '{filename}' is not valid"),
+                    error,
+                )
+            })?;
+            let destination = stage_images.join(filename);
+            let mut output = File::create(&destination).map_err(|error| {
+                StorageError::context("Could not prepare a restored attachment", error)
+            })?;
+            output
+                .write_all(&bytes)
+                .map_err(|error| StorageError::context("Could not restore an attachment", error))?;
+            output.sync_all().map_err(|error| {
+                StorageError::context("Could not safely prepare an attachment", error)
+            })?;
+        }
+
+        let missing_attachment_count = referenced
+            .iter()
+            .filter(|filename| !restored_names.contains(*filename))
+            .count();
+        Ok((
+            data.clone(),
+            PortableBackupSummary {
+                path: String::new(),
+                folder_count: data.folders.len(),
+                prompt_count: data.folders.iter().map(|folder| folder.prompts.len()).sum(),
+                attachment_count: restored_names.len(),
+                missing_attachment_count,
+            },
+        ))
+    }
+
+    fn referenced_attachments(data: &AppData) -> BTreeSet<String> {
+        let mut referenced = BTreeSet::new();
+        for folder in &data.folders {
+            for prompt in &folder.prompts {
+                referenced.extend(prompt.images.iter().cloned());
+            }
+        }
+        if !data.sidebar_background.is_empty() {
+            referenced.insert(data.sidebar_background.clone());
+        }
+        if !data.main_background.is_empty() {
+            referenced.insert(data.main_background.clone());
+        }
+        referenced
+    }
+
+    fn validate_and_normalize_data(data: &mut AppData) -> Result<(), StorageError> {
+        if data.folders.is_empty() {
+            return Err(StorageError::new("The backup does not contain any folders"));
+        }
+        let mut folder_ids = HashSet::new();
+        let mut prompt_ids = HashSet::new();
+        let normalized_at = crate::now_iso();
+        for folder in &mut data.folders {
+            if folder.id.trim().is_empty() || !folder_ids.insert(folder.id.clone()) {
+                return Err(StorageError::new(
+                    "The backup contains a missing or duplicate folder identifier",
+                ));
+            }
+            if folder.name.trim().is_empty() || folder.name.chars().count() > 100 {
+                return Err(StorageError::new(
+                    "The backup contains an invalid folder name",
+                ));
+            }
+            for prompt in &mut folder.prompts {
+                if prompt.id.trim().is_empty() || !prompt_ids.insert(prompt.id.clone()) {
+                    return Err(StorageError::new(
+                        "The backup contains a missing or duplicate prompt identifier",
+                    ));
+                }
+                if prompt.name.trim().is_empty() || prompt.name.chars().count() > 200 {
+                    return Err(StorageError::new(
+                        "The backup contains an invalid prompt name",
+                    ));
+                }
+                if prompt.text.trim().is_empty() || prompt.text.chars().count() > 100_000 {
+                    return Err(StorageError::new("The backup contains invalid prompt text"));
+                }
+                if prompt.images.iter().any(|name| !valid_filename(name)) {
+                    return Err(StorageError::new(
+                        "The backup contains an invalid attachment name",
+                    ));
+                }
+                if prompt.created_at.is_empty() {
+                    prompt.created_at = normalized_at.clone();
+                }
+                if prompt.updated_at.is_empty() {
+                    prompt.updated_at = prompt.created_at.clone();
+                }
+            }
+        }
+        if !data.sidebar_background.is_empty() && !valid_filename(&data.sidebar_background) {
+            return Err(StorageError::new(
+                "The backup contains an invalid background attachment",
+            ));
+        }
+        if !data.main_background.is_empty() && !valid_filename(&data.main_background) {
+            return Err(StorageError::new(
+                "The backup contains an invalid background attachment",
+            ));
+        }
+        if data.theme != "dark" && data.theme != "light" {
+            data.theme = "dark".to_string();
+        }
+        Ok(())
+    }
+
+    fn check_integrity(&self, thorough: bool) -> Result<(), StorageError> {
+        if !self.database_path.exists() {
+            return Err(StorageError::new("The library database is missing"));
+        }
+        let connection = Self::open_database(&self.database_path)?;
+        let pragma = if thorough {
+            "PRAGMA integrity_check"
+        } else {
+            "PRAGMA quick_check"
+        };
+        let result: String =
+            connection
+                .query_row(pragma, [], |row| row.get(0))
+                .map_err(|error| {
+                    StorageError::context(
+                        "The library database integrity check could not run",
+                        error,
+                    )
+                })?;
+        if result != "ok" {
+            return Err(StorageError::new(format!(
+                "The library database did not pass its integrity check: {result}"
+            )));
+        }
+
+        let mut foreign_keys = connection
+            .prepare("PRAGMA foreign_key_check")
+            .map_err(|error| {
+                StorageError::context("Could not check library relationships", error)
+            })?;
+        let mut rows = foreign_keys.query([]).map_err(|error| {
+            StorageError::context("Could not check library relationships", error)
+        })?;
+        if rows
+            .next()
+            .map_err(|error| StorageError::context("Could not check library relationships", error))?
+            .is_some()
+        {
+            return Err(StorageError::new(
+                "The library database contains broken relationships",
+            ));
+        }
+        Ok(())
+    }
+
+    fn automatic_backup_paths(&self) -> Result<Vec<PathBuf>, StorageError> {
+        if !self.backup_dir.exists() {
+            return Ok(Vec::new());
+        }
+        let mut backups = fs::read_dir(&self.backup_dir)
+            .map_err(|error| StorageError::context("Could not inspect automatic backups", error))?
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("backup-") && name.ends_with(".json"))
+            })
+            .collect::<Vec<_>>();
+        backups.sort();
+        Ok(backups)
+    }
+
+    fn load_latest_automatic_backup(&self) -> Result<(AppData, PathBuf), StorageError> {
+        let backups = self.automatic_backup_paths()?;
+        for path in backups.into_iter().rev() {
+            let content = match fs::read(&path) {
+                Ok(content) => content,
+                Err(_) => continue,
+            };
+            let envelope: OwnedBackupEnvelope = match serde_json::from_slice(&content) {
+                Ok(envelope) => envelope,
+                Err(_) => continue,
+            };
+            if envelope.format != BACKUP_FORMAT || envelope.version != BACKUP_VERSION {
+                continue;
+            }
+            let mut data = envelope.data;
+            if Self::validate_and_normalize_data(&mut data).is_ok() {
+                return Ok((data, path));
+            }
+        }
+        Err(StorageError::new(
+            "No usable automatic backup could be found",
+        ))
+    }
+
+    fn replace_database_for_recovery(
+        &self,
+        data: &AppData,
+    ) -> Result<Option<PathBuf>, StorageError> {
+        let preserved = self.preserve_database_for_recovery()?;
+        if let Err(error) = self.initialize_database(data) {
+            if let Some(previous) = &preserved {
+                let _ = fs::rename(previous, &self.database_path);
+            }
+            return Err(StorageError::context(
+                "Could not create the recovered library",
+                error,
+            ));
+        }
+        if let Err(error) = self.check_integrity(true) {
+            let _ = fs::remove_file(&self.database_path);
+            if let Some(previous) = &preserved {
+                let _ = fs::rename(previous, &self.database_path);
+            }
+            return Err(StorageError::context(
+                "The recovered library did not pass its integrity check",
+                error,
+            ));
+        }
+        Ok(preserved)
+    }
+
+    fn initialize_database(&self, data: &AppData) -> Result<(), StorageError> {
+        let temporary_path = self.database_path.with_extension("sqlite3.migrating");
+        if temporary_path.exists() {
+            fs::remove_file(&temporary_path).map_err(|error| {
+                StorageError::context("Could not clear an incomplete database migration", error)
+            })?;
+        }
+
+        Self::save_database_at(&temporary_path, data)?;
+        fs::rename(&temporary_path, &self.database_path).map_err(|error| {
+            StorageError::context("Could not finish creating the library database", error)
+        })?;
+        Ok(())
+    }
+
+    fn read_legacy_data(&self) -> Result<AppData, StorageError> {
+        let content = fs::read_to_string(&self.legacy_path).map_err(|error| {
+            StorageError::context("Could not read the existing prompt library", error)
+        })?;
+
+        let mut data: AppData = serde_json::from_str(&content).map_err(|error| {
+            StorageError::context(
+                "The existing prompt library could not be migrated; the original file was left untouched",
+                error,
+            )
+        })?;
+
+        let migrated_at = crate::now_iso();
+        for folder in &mut data.folders {
+            for prompt in &mut folder.prompts {
+                if prompt.created_at.is_empty() {
+                    prompt.created_at = migrated_at.clone();
+                }
+                if prompt.updated_at.is_empty() {
+                    prompt.updated_at = prompt.created_at.clone();
+                }
+            }
+        }
+        Ok(data)
+    }
+
+    fn open_database(path: &Path) -> Result<Connection, StorageError> {
+        let connection = Connection::open(path).map_err(|error| {
+            StorageError::context("Could not open the prompt library database", error)
+        })?;
+        connection
+            .execute_batch(
+                "PRAGMA foreign_keys = ON;
+                 PRAGMA journal_mode = DELETE;
+                 PRAGMA synchronous = FULL;",
+            )
+            .map_err(|error| {
+                StorageError::context("Could not configure the prompt library database", error)
+            })?;
+        Ok(connection)
+    }
+
+    fn ensure_schema(connection: &Connection) -> Result<(), StorageError> {
+        connection
+            .execute_batch(
+                "CREATE TABLE IF NOT EXISTS schema_migrations (
+                    version INTEGER PRIMARY KEY,
+                    applied_at TEXT NOT NULL
+                 );
+
+                 CREATE TABLE IF NOT EXISTS folders (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    color TEXT NOT NULL DEFAULT '',
+                    sort_order INTEGER NOT NULL
+                 );
+
+                 CREATE TABLE IF NOT EXISTS prompts (
+                    id TEXT PRIMARY KEY,
+                    folder_id TEXT NOT NULL REFERENCES folders(id) ON DELETE CASCADE,
+                    name TEXT NOT NULL,
+                    text TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    favorite INTEGER NOT NULL DEFAULT 0,
+                    sort_order INTEGER NOT NULL
+                 );
+
+                 CREATE TABLE IF NOT EXISTS prompt_tags (
+                    prompt_id TEXT NOT NULL REFERENCES prompts(id) ON DELETE CASCADE,
+                    tag TEXT NOT NULL,
+                    sort_order INTEGER NOT NULL,
+                    PRIMARY KEY (prompt_id, sort_order)
+                 );
+
+                 CREATE TABLE IF NOT EXISTS prompt_images (
+                    prompt_id TEXT NOT NULL REFERENCES prompts(id) ON DELETE CASCADE,
+                    filename TEXT NOT NULL,
+                    sort_order INTEGER NOT NULL,
+                    PRIMARY KEY (prompt_id, sort_order)
+                 );
+
+                 CREATE TABLE IF NOT EXISTS settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                 );
+
+                 INSERT OR IGNORE INTO schema_migrations(version, applied_at)
+                 VALUES (1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'));",
+            )
+            .map_err(|error| StorageError::context("Could not prepare the library database", error))
+    }
+
+    fn save_database_at(path: &Path, data: &AppData) -> Result<(), StorageError> {
+        let mut connection = Self::open_database(path)?;
+        Self::ensure_schema(&connection)?;
+
+        let transaction = connection.transaction().map_err(|error| {
+            StorageError::context("Could not begin saving the prompt library", error)
+        })?;
+        Self::replace_library(&transaction, data)?;
+        transaction.commit().map_err(|error| {
+            StorageError::context("Could not finish saving the prompt library", error)
+        })?;
+        Ok(())
+    }
+
+    fn replace_library(transaction: &Transaction<'_>, data: &AppData) -> Result<(), StorageError> {
+        transaction.execute("DELETE FROM folders", [])?;
+        transaction.execute("DELETE FROM settings", [])?;
+
+        for (folder_index, folder) in data.folders.iter().enumerate() {
+            transaction.execute(
+                "INSERT INTO folders(id, name, color, sort_order) VALUES (?1, ?2, ?3, ?4)",
+                params![folder.id, folder.name, folder.color, folder_index as i64],
+            )?;
+
+            for (prompt_index, prompt) in folder.prompts.iter().enumerate() {
+                transaction.execute(
+                    "INSERT INTO prompts(
+                        id, folder_id, name, text, created_at, updated_at, favorite, sort_order
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    params![
+                        prompt.id,
+                        folder.id,
+                        prompt.name,
+                        prompt.text,
+                        prompt.created_at,
+                        prompt.updated_at,
+                        prompt.favorite,
+                        prompt_index as i64
+                    ],
+                )?;
+
+                for (tag_index, tag) in prompt.tags.iter().enumerate() {
+                    transaction.execute(
+                        "INSERT INTO prompt_tags(prompt_id, tag, sort_order)
+                         VALUES (?1, ?2, ?3)",
+                        params![prompt.id, tag, tag_index as i64],
+                    )?;
+                }
+
+                for (image_index, filename) in prompt.images.iter().enumerate() {
+                    transaction.execute(
+                        "INSERT INTO prompt_images(prompt_id, filename, sort_order)
+                         VALUES (?1, ?2, ?3)",
+                        params![prompt.id, filename, image_index as i64],
+                    )?;
+                }
+            }
+        }
+
+        let settings = [
+            ("theme", data.theme.clone()),
+            ("shortcut", data.shortcut.clone()),
+            ("sidebar_background", data.sidebar_background.clone()),
+            ("main_background", data.main_background.clone()),
+            ("glass_mode", data.glass_mode.clone()),
+            ("surface_opacity", data.surface_opacity.to_string()),
+            ("surface_brightness", data.surface_brightness.to_string()),
+            ("card_opacity", data.card_opacity.to_string()),
+            ("glass_blur", data.glass_blur.to_string()),
+            (
+                "background_visibility",
+                data.background_visibility.to_string(),
+            ),
+            ("accent_color", data.accent_color.clone()),
+        ];
+
+        for (key, value) in settings {
+            transaction.execute(
+                "INSERT INTO settings(key, value) VALUES (?1, ?2)",
+                params![key, value],
+            )?;
+        }
+
+        Ok(())
+    }
+
+    fn load_database(&self) -> Result<AppData, StorageError> {
+        self.check_integrity(false)?;
+        let connection = Self::open_database(&self.database_path)?;
+        Self::ensure_schema(&connection)?;
+
+        let mut folders = Vec::new();
+        let mut folder_statement = connection
+            .prepare("SELECT id, name, color FROM folders ORDER BY sort_order ASC, rowid ASC")?;
+        let folder_rows = folder_statement.query_map([], |row| {
+            Ok(Folder {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                color: row.get(2)?,
+                prompts: Vec::new(),
+            })
+        })?;
+
+        for folder_row in folder_rows {
+            folders.push(folder_row?);
+        }
+        drop(folder_statement);
+
+        for folder in &mut folders {
+            folder.prompts = Self::load_prompts(&connection, &folder.id)?;
+        }
+
+        let mut data = AppData {
+            folders,
+            ..AppData::default()
+        };
+        Self::load_settings(&connection, &mut data)?;
+        Ok(data)
+    }
+
+    fn load_prompts(connection: &Connection, folder_id: &str) -> Result<Vec<Prompt>, StorageError> {
+        let mut statement = connection.prepare(
+            "SELECT id, name, text, created_at, updated_at, favorite
+             FROM prompts
+             WHERE folder_id = ?1
+             ORDER BY sort_order ASC, rowid ASC",
+        )?;
+        let rows = statement.query_map([folder_id], |row| {
+            Ok(Prompt {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                text: row.get(2)?,
+                created_at: row.get(3)?,
+                updated_at: row.get(4)?,
+                favorite: row.get(5)?,
+                tags: Vec::new(),
+                images: Vec::new(),
+            })
+        })?;
+
+        let mut prompts = Vec::new();
+        for row in rows {
+            prompts.push(row?);
+        }
+        drop(statement);
+
+        for prompt in &mut prompts {
+            prompt.tags = Self::load_string_list(
+                connection,
+                "SELECT tag FROM prompt_tags WHERE prompt_id = ?1 ORDER BY sort_order ASC",
+                &prompt.id,
+            )?;
+            prompt.images = Self::load_string_list(
+                connection,
+                "SELECT filename FROM prompt_images WHERE prompt_id = ?1 ORDER BY sort_order ASC",
+                &prompt.id,
+            )?;
+        }
+
+        Ok(prompts)
+    }
+
+    fn load_string_list(
+        connection: &Connection,
+        query: &str,
+        prompt_id: &str,
+    ) -> Result<Vec<String>, StorageError> {
+        let mut statement = connection.prepare(query)?;
+        let rows = statement.query_map([prompt_id], |row| row.get(0))?;
+        let mut values = Vec::new();
+        for row in rows {
+            values.push(row?);
+        }
+        Ok(values)
+    }
+
+    fn load_settings(connection: &Connection, data: &mut AppData) -> Result<(), StorageError> {
+        let mut statement = connection.prepare("SELECT key, value FROM settings")?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+
+        for row in rows {
+            let (key, value) = row?;
+            match key.as_str() {
+                "theme" => data.theme = value,
+                "shortcut" => data.shortcut = value,
+                "sidebar_background" => data.sidebar_background = value,
+                "main_background" => data.main_background = value,
+                "glass_mode" => data.glass_mode = value,
+                "surface_opacity" => data.surface_opacity = Self::parse_setting(&key, &value)?,
+                "surface_brightness" => {
+                    data.surface_brightness = Self::parse_setting(&key, &value)?
+                }
+                "card_opacity" => data.card_opacity = Self::parse_setting(&key, &value)?,
+                "glass_blur" => data.glass_blur = Self::parse_setting(&key, &value)?,
+                "background_visibility" => {
+                    data.background_visibility = Self::parse_setting(&key, &value)?
+                }
+                "accent_color" => data.accent_color = value,
+                _ => {}
+            }
+        }
+
+        Ok(())
+    }
+
+    fn parse_setting(key: &str, value: &str) -> Result<f32, StorageError> {
+        value.parse::<f32>().map_err(|error| {
+            StorageError::context(&format!("The saved setting '{key}' is invalid"), error)
+        })
+    }
+
+    fn write_backup(&self, data: &AppData, created_at: &str) -> Result<(), StorageError> {
+        fs::create_dir_all(&self.backup_dir)
+            .map_err(|error| StorageError::context("Could not create the backup folder", error))?;
+
+        let filename = format!("backup-{}.json", Self::backup_period(created_at));
+        let destination = self.backup_dir.join(filename);
+        if destination.exists() {
+            return Ok(());
+        }
+
+        let envelope = BackupEnvelope {
+            format: BACKUP_FORMAT,
+            version: BACKUP_VERSION,
+            created_at: created_at.to_string(),
+            data,
+        };
+        let serialized = serde_json::to_vec_pretty(&envelope)?;
+        let temporary = self
+            .backup_dir
+            .join(format!(".backup-{}.tmp", uuid::Uuid::new_v4()));
+
+        let mut file = File::create(&temporary)
+            .map_err(|error| StorageError::context("Could not create a backup", error))?;
+        file.write_all(&serialized)
+            .map_err(|error| StorageError::context("Could not write a backup", error))?;
+        file.sync_all()
+            .map_err(|error| StorageError::context("Could not safely finish a backup", error))?;
+        drop(file);
+
+        fs::rename(&temporary, &destination)
+            .map_err(|error| StorageError::context("Could not store a backup", error))?;
+        self.rotate_backups()?;
+        Ok(())
+    }
+
+    fn backup_period(created_at: &str) -> String {
+        let digits: String = created_at
+            .chars()
+            .filter(|character| character.is_ascii_digit())
+            .take(10)
+            .collect();
+        if digits.len() == 10 {
+            format!(
+                "{}-{}-{}-{}",
+                &digits[0..4],
+                &digits[4..6],
+                &digits[6..8],
+                &digits[8..10]
+            )
+        } else {
+            "current".to_string()
+        }
+    }
+
+    fn backup_timestamp(created_at: &str) -> String {
+        let digits: String = created_at
+            .chars()
+            .filter(|character| character.is_ascii_digit())
+            .take(14)
+            .collect();
+        if digits.len() == 14 {
+            format!(
+                "{}-{}-{}-{}{}{}",
+                &digits[0..4],
+                &digits[4..6],
+                &digits[6..8],
+                &digits[8..10],
+                &digits[10..12],
+                &digits[12..14]
+            )
+        } else {
+            "current".to_string()
+        }
+    }
+
+    fn rotate_backups(&self) -> Result<(), StorageError> {
+        let mut backups = fs::read_dir(&self.backup_dir)
+            .map_err(|error| StorageError::context("Could not inspect existing backups", error))?
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("backup-") && name.ends_with(".json"))
+            })
+            .collect::<Vec<_>>();
+        backups.sort();
+
+        let remove_count = backups.len().saturating_sub(BACKUPS_TO_KEEP);
+        for old_backup in backups.into_iter().take(remove_count) {
+            fs::remove_file(&old_backup).map_err(|error| {
+                StorageError::context("Could not remove an expired automatic backup", error)
+            })?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temporary_directory(test_name: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "prompt-library-{test_name}-{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&path).expect("create test directory");
+        path
+    }
+
+    fn test_png() -> Vec<u8> {
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(std::io::Cursor::new(&mut bytes), 1, 1);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().expect("write PNG header");
+            writer
+                .write_image_data(&[20, 80, 160, 255])
+                .expect("write PNG pixel");
+        }
+        bytes
+    }
+
+    #[test]
+    fn initializes_and_round_trips_a_library() {
+        let directory = temporary_directory("round-trip");
+        let (storage, mut data) =
+            LibraryStorage::load_or_initialize(&directory).expect("initialize storage");
+
+        assert_eq!(data.folders.len(), 1);
+        assert!(data.folders[0].prompts.is_empty());
+
+        data.folders[0].prompts.push(Prompt {
+            id: "test-prompt".into(),
+            name: "Test Prompt".into(),
+            text: "Explain this clearly.".into(),
+            tags: vec!["writing".into(), "clear".into()],
+            images: vec!["example.png".into()],
+            created_at: "2026-08-24T10:00:00Z".into(),
+            updated_at: "2026-08-24T11:00:00Z".into(),
+            favorite: true,
+        });
+        storage.save(&data).expect("save library");
+
+        let (_, loaded) = LibraryStorage::load_or_initialize(&directory).expect("reload storage");
+        assert_eq!(loaded.folders, data.folders);
+
+        fs::remove_dir_all(directory).expect("remove test directory");
+    }
+
+    #[test]
+    fn migrates_legacy_json_without_deleting_it() {
+        let directory = temporary_directory("legacy");
+        let mut legacy = AppData {
+            theme: "light".into(),
+            ..AppData::default()
+        };
+        legacy.folders[0].prompts.push(Prompt {
+            id: "legacy-prompt".into(),
+            name: "Legacy Prompt".into(),
+            text: "Preserve this prompt.".into(),
+            tags: vec![],
+            images: vec![],
+            created_at: "2025-01-02T03:04:05Z".into(),
+            updated_at: String::new(),
+            favorite: false,
+        });
+        fs::write(
+            directory.join(LEGACY_FILENAME),
+            serde_json::to_vec_pretty(&legacy).expect("serialize legacy data"),
+        )
+        .expect("write legacy data");
+
+        let (_, loaded) =
+            LibraryStorage::load_or_initialize(&directory).expect("migrate legacy data");
+
+        assert_eq!(loaded.theme, "light");
+        assert_eq!(
+            loaded.folders[0].prompts[0].updated_at,
+            "2025-01-02T03:04:05Z"
+        );
+        assert!(directory.join(LEGACY_FILENAME).exists());
+        assert!(directory.join(DATABASE_FILENAME).exists());
+
+        fs::remove_dir_all(directory).expect("remove test directory");
+    }
+
+    #[test]
+    fn refuses_invalid_legacy_json_and_preserves_the_source() {
+        let directory = temporary_directory("invalid-legacy");
+        let legacy_path = directory.join(LEGACY_FILENAME);
+        fs::write(&legacy_path, b"not valid json").expect("write invalid legacy data");
+
+        let result = LibraryStorage::load_or_initialize(&directory);
+
+        assert!(result.is_err());
+        assert_eq!(
+            fs::read(&legacy_path).expect("read legacy data"),
+            b"not valid json"
+        );
+        assert!(!directory.join(DATABASE_FILENAME).exists());
+
+        fs::remove_dir_all(directory).expect("remove test directory");
+    }
+
+    #[test]
+    fn refuses_a_corrupted_database_without_overwriting_it() {
+        let directory = temporary_directory("corrupt-database");
+        LibraryStorage::load_or_initialize(&directory).expect("initialize storage");
+        let database_path = directory.join(DATABASE_FILENAME);
+        let corrupted = b"this is not a SQLite database";
+        fs::write(&database_path, corrupted).expect("corrupt database");
+
+        let result = LibraryStorage::load_or_initialize(&directory);
+        assert!(result.is_err());
+        assert_eq!(fs::read(&database_path).expect("read database"), corrupted);
+
+        fs::remove_dir_all(directory).expect("remove test directory");
+    }
+
+    #[test]
+    fn refuses_a_database_with_broken_folder_relationships() {
+        let directory = temporary_directory("broken-relationships");
+        LibraryStorage::load_or_initialize(&directory).expect("initialize storage");
+        let connection =
+            Connection::open(directory.join(DATABASE_FILENAME)).expect("open database");
+        connection
+            .execute_batch("PRAGMA foreign_keys = OFF;")
+            .expect("disable relationship enforcement for corruption test");
+        connection
+            .execute(
+                "INSERT INTO prompts(
+                    id, folder_id, name, text, created_at, updated_at, favorite, sort_order
+                 ) VALUES ('orphan', 'missing-folder', 'Orphan', 'Broken relation',
+                           '2030-01-02T03:00:00Z', '2030-01-02T03:00:00Z', 0, 0)",
+                [],
+            )
+            .expect("insert broken relationship");
+        drop(connection);
+
+        let result = LibraryStorage::load_or_initialize(&directory);
+        assert!(result.is_err());
+
+        fs::remove_dir_all(directory).expect("remove test directory");
+    }
+
+    #[test]
+    fn recovers_from_the_latest_valid_automatic_backup_and_preserves_corruption() {
+        let directory = temporary_directory("automatic-recovery");
+        let (storage, mut data) =
+            LibraryStorage::load_or_initialize(&directory).expect("initialize storage");
+        data.folders[0].prompts.push(Prompt {
+            id: "recovered-prompt".into(),
+            name: "Recovered Prompt".into(),
+            text: "Recover this from an automatic backup.".into(),
+            tags: vec!["recovery".into()],
+            images: vec![],
+            created_at: "2030-01-02T03:00:00Z".into(),
+            updated_at: "2030-01-02T03:00:00Z".into(),
+            favorite: false,
+        });
+        storage
+            .write_backup(&data, "2030-01-02T03:04:05Z")
+            .expect("write recovery backup");
+        let corrupted = b"damaged SQLite bytes";
+        fs::write(directory.join(DATABASE_FILENAME), corrupted).expect("corrupt database");
+
+        let recovered = storage
+            .recover_latest_automatic_backup()
+            .expect("recover automatic backup");
+        assert_eq!(recovered.data.folders, data.folders);
+        let preserved = recovered
+            .preserved_database
+            .expect("preserved database path");
+        assert_eq!(
+            fs::read(preserved).expect("read preserved database"),
+            corrupted
+        );
+        let loaded = storage.reload().expect("load recovered database");
+        assert_eq!(loaded.folders, data.folders);
+
+        fs::remove_dir_all(directory).expect("remove test directory");
+    }
+
+    #[test]
+    fn recovery_copies_attachments_without_removing_the_originals() {
+        let directory = temporary_directory("attachment-recovery-copy");
+        let image_dir = directory.join("images");
+        fs::create_dir_all(&image_dir).expect("create image directory");
+        fs::write(image_dir.join("keep.png"), b"preserve these bytes").expect("write attachment");
+        let storage = LibraryStorage::for_directory(&directory);
+
+        let preserved = storage
+            .preserve_attachments_for_recovery(&image_dir)
+            .expect("preserve attachments")
+            .expect("preserved attachment directory");
+        assert_eq!(
+            fs::read(preserved.join("keep.png")).expect("read preserved attachment"),
+            b"preserve these bytes"
+        );
+        assert_eq!(
+            fs::read(image_dir.join("keep.png")).expect("read original attachment"),
+            b"preserve these bytes"
+        );
+
+        fs::remove_dir_all(directory).expect("remove test directory");
+    }
+
+    #[test]
+    fn health_reports_database_size_backups_and_missing_attachments() {
+        let directory = temporary_directory("library-health");
+        let image_dir = directory.join("images");
+        fs::create_dir_all(&image_dir).expect("create image directory");
+        let (storage, mut data) =
+            LibraryStorage::load_or_initialize(&directory).expect("initialize storage");
+        data.folders[0].prompts.push(Prompt {
+            id: "health-prompt".into(),
+            name: "Health Prompt".into(),
+            text: "Check attachment health.".into(),
+            tags: vec![],
+            images: vec!["missing.png".into()],
+            created_at: "2030-01-02T03:00:00Z".into(),
+            updated_at: "2030-01-02T03:00:00Z".into(),
+            favorite: false,
+        });
+        storage.save(&data).expect("save health data");
+
+        let health = storage.health(&data, &image_dir).expect("check health");
+        assert!(health.database_ok);
+        assert!(health.database_size_bytes > 0);
+        assert_eq!(health.prompt_count, 1);
+        assert_eq!(health.attachment_count, 0);
+        assert_eq!(health.missing_attachment_count, 1);
+        assert!(health.automatic_backup_count >= 1);
+
+        fs::remove_dir_all(directory).expect("remove test directory");
+    }
+
+    #[test]
+    fn creates_a_versioned_automatic_backup() {
+        let directory = temporary_directory("backup");
+        let (storage, data) =
+            LibraryStorage::load_or_initialize(&directory).expect("initialize storage");
+
+        storage
+            .write_backup(&data, "2030-01-02T03:04:05Z")
+            .expect("write backup");
+
+        let backup = directory.join("backups/backup-2030-01-02-03.json");
+        let parsed: serde_json::Value =
+            serde_json::from_slice(&fs::read(backup).expect("read backup")).expect("parse backup");
+        assert_eq!(parsed["format"], BACKUP_FORMAT);
+        assert_eq!(parsed["version"], BACKUP_VERSION);
+
+        fs::remove_dir_all(directory).expect("remove test directory");
+    }
+
+    #[test]
+    fn portable_backup_round_trip_includes_attachments_and_makes_a_safety_copy() {
+        let directory = temporary_directory("portable-round-trip");
+        let image_dir = directory.join("images");
+        fs::create_dir_all(&image_dir).expect("create image directory");
+        let (storage, mut original) =
+            LibraryStorage::load_or_initialize(&directory).expect("initialize storage");
+        original.folders[0].prompts.push(Prompt {
+            id: "portable-prompt".into(),
+            name: "Portable Prompt".into(),
+            text: "Keep this prompt and its attachment.".into(),
+            tags: vec!["portable".into()],
+            images: vec!["evidence.png".into()],
+            created_at: "2026-08-24T10:00:00Z".into(),
+            updated_at: "2026-08-24T10:00:00Z".into(),
+            favorite: true,
+        });
+        let attachment_bytes = test_png();
+        fs::write(image_dir.join("evidence.png"), &attachment_bytes).expect("write attachment");
+        storage.save(&original).expect("save original library");
+
+        let portable_path = directory.join("library.promptlibrary.zip");
+        let exported = storage
+            .export_portable(&portable_path, &original, &image_dir)
+            .expect("export portable backup");
+        assert_eq!(exported.prompt_count, 1);
+        assert_eq!(exported.attachment_count, 1);
+        assert_eq!(exported.missing_attachment_count, 0);
+
+        let replacement = AppData::default();
+        fs::write(image_dir.join("not-in-backup.png"), b"temporary")
+            .expect("write replacement attachment");
+        storage
+            .save(&replacement)
+            .expect("save replacement library");
+        let restored = storage
+            .restore_portable(&portable_path, &replacement, &image_dir)
+            .expect("restore portable backup");
+
+        assert_eq!(restored.data.folders, original.folders);
+        assert_eq!(
+            fs::read(image_dir.join("evidence.png")).expect("read restored attachment"),
+            attachment_bytes
+        );
+        assert!(!image_dir.join("not-in-backup.png").exists());
+        let persisted = storage.reload().expect("reload restored database");
+        assert_eq!(persisted.folders, original.folders);
+        let safety_backups = fs::read_dir(directory.join("backups"))
+            .expect("read backup folder")
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("before-restore-")
+            })
+            .count();
+        assert_eq!(safety_backups, 1);
+
+        fs::remove_dir_all(directory).expect("remove test directory");
+    }
+
+    #[test]
+    fn portable_restore_rejects_unsafe_attachment_paths() {
+        let directory = temporary_directory("portable-path-safety");
+        let image_dir = directory.join("images");
+        fs::create_dir_all(&image_dir).expect("create image directory");
+        let (storage, mut data) =
+            LibraryStorage::load_or_initialize(&directory).expect("initialize storage");
+        data.folders[0].prompts.push(Prompt {
+            id: "unsafe-prompt".into(),
+            name: "Unsafe Prompt".into(),
+            text: "This archive must be rejected.".into(),
+            tags: vec![],
+            images: vec!["unsafe.png".into()],
+            created_at: "2026-08-24T10:00:00Z".into(),
+            updated_at: "2026-08-24T10:00:00Z".into(),
+            favorite: false,
+        });
+
+        let archive_path = directory.join("unsafe.promptlibrary.zip");
+        let archive_file = File::create(&archive_path).expect("create unsafe archive");
+        let mut archive = ZipWriter::new(archive_file);
+        let options = SimpleFileOptions::default();
+        let envelope = BackupEnvelope {
+            format: BACKUP_FORMAT,
+            version: BACKUP_VERSION,
+            created_at: crate::now_iso(),
+            data: &data,
+        };
+        archive
+            .start_file(PORTABLE_LIBRARY_ENTRY, options)
+            .expect("start library entry");
+        archive
+            .write_all(&serde_json::to_vec(&envelope).expect("serialize library"))
+            .expect("write library entry");
+        archive
+            .start_file("attachments/../unsafe.png", options)
+            .expect("start unsafe entry");
+        archive.write_all(b"unsafe").expect("write unsafe entry");
+        archive.finish().expect("finish unsafe archive");
+
+        let result = storage.restore_portable(&archive_path, &data, &image_dir);
+        assert!(result.is_err());
+        assert!(!directory.join("unsafe.png").exists());
+
+        fs::remove_dir_all(directory).expect("remove test directory");
+    }
+}
