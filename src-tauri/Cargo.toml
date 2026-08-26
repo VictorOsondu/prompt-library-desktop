@@ -1,9 +1,13 @@
 [package]
+# Deliberately not renamed to match the repository. This name determines the
+# built binary name, which the installer paths in README.md refer to.
 name = "prompt-library"
 version = "1.0.0"
-description = "A private, offline-first desktop app for saving, organizing, and reusing AI prompts"
-authors = ["Prompt Library Desktop contributors"]
+description = "An offline-first desktop app to save, organize, and reuse your AI prompts"
+authors = ["Victor Osondu"]
 edition = "2021"
+license = "MIT"
+repository = "https://github.com/VictorOsondu/prompt-library-desktop"
 
 [lib]
 name = "prompt_library_lib"

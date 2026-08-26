@@ -32,7 +32,11 @@
     },
     "bundle": {
         "active": true,
-        "targets": "all",
+        "targets": [
+            "nsis",
+            "dmg",
+            "app"
+        ],
         "icon": [
             "icons/icon.png",
             "icons/icon.ico"

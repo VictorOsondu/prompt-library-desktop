@@ -1,27 +1,40 @@
 {
-  "name": "prompt-library",
+  "name": "prompt-library-desktop",
   "version": "1.0.0",
-  "description": "A private, offline-first desktop app for saving, organizing, and reusing AI prompts.",
+  "description": "An offline-first desktop app to save, organize, and reuse your AI prompts. A local prompt manager for ChatGPT, Claude, and any other LLM.",
   "private": true,
   "scripts": {
     "dev": "cargo tauri dev",
     "build": "cargo tauri build",
     "build:debug": "cargo tauri build --debug",
     "test": "node --test renderer/*.test.js && cargo test --locked --manifest-path src-tauri/Cargo.toml",
-    "check": "npm run check:css && cargo fmt --check --manifest-path src-tauri/Cargo.toml && node --check renderer/escape.js && node --check renderer/templates.js && node --check renderer/onboarding.js && node --check renderer/app.js && node --check renderer/quicksave.js",
+    "check": "node scripts/check-version.mjs && npm run check:css && cargo fmt --check --manifest-path src-tauri/Cargo.toml && node --check renderer/escape.js && node --check renderer/templates.js && node --check renderer/onboarding.js && node --check renderer/app.js && node --check renderer/quicksave.js",
     "check:css": "node scripts/check-css-conflicts.mjs",
     "check:layout": "node scripts/check-layout.mjs"
   },
   "keywords": [
     "prompt",
-    "library",
-    "ai",
+    "prompt-library",
+    "prompt-manager",
+    "prompt-engineering",
+    "ai-prompts",
+    "chatgpt",
+    "claude",
+    "llm",
+    "offline-first",
+    "privacy",
     "tauri",
     "rust",
-    "desktop",
+    "desktop-app",
     "clipboard",
     "organizer"
   ],
-  "author": "Prompt Library Desktop contributors",
-  "license": "MIT"
+  "author": "Victor Osondu",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/VictorOsondu/prompt-library-desktop.git"
+  },
+  "homepage": "https://github.com/VictorOsondu/prompt-library-desktop",
+  "bugs": "https://github.com/VictorOsondu/prompt-library-desktop/issues"
 }
