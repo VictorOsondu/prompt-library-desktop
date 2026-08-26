@@ -242,7 +242,7 @@ pub fn validate_stored_image(
     Ok(validated)
 }
 
-fn is_content_addressed_filename(filename: &str) -> bool {
+pub fn is_content_addressed_filename(filename: &str) -> bool {
     content_digest(filename).is_some()
 }
 

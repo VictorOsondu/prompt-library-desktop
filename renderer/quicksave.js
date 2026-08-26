@@ -71,9 +71,12 @@ async function init() {
     // Load folders
     const folders = await invoke('get_folders');
     if (folders && folders.length > 0) {
-        qsFolder.innerHTML = folders.map(f =>
-            `<option value="${f.id}">${f.name} (${f.prompts.length})</option>`
-        ).join('');
+        qsFolder.replaceChildren(...folders.map(f => {
+            const option = document.createElement('option');
+            option.value = f.id;
+            option.textContent = `${f.name} (${f.prompts.length})`;
+            return option;
+        }));
 
         // Pre-select the most recently used folder
         const lastFolderId = localStorage.getItem('qs_last_folder');

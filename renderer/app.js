@@ -168,11 +168,7 @@ const recoverPortableBtn = $('#recoverPortableBtn');
 const startFreshBtn = $('#startFreshBtn');
 
 // ─── Helpers ───────────────────────────────────────────────────
-function escapeHtml(str) {
-    const div = document.createElement('div');
-    div.textContent = str;
-    return div.innerHTML;
-}
+const escapeHtml = window.PromptLibraryEscape.escapeHtml;
 
 function formatDate(iso) {
     if (!iso) return '';
@@ -663,11 +659,11 @@ function renderFolders() {
 
     folderList.innerHTML = folders.map((folder, index) => {
         const colorDot = folder.color
-            ? `<span class="folder-color-dot" style="background:${folder.color}"></span>`
+            ? `<span class="folder-color-dot" style="background:${escapeHtml(folder.color)}"></span>`
             : '';
         return `
         <div class="folder-item ${folder.id === activeFolderId ? 'active' : ''}"
-             data-id="${folder.id}" draggable="true" style="--stagger:${index + 1}">
+             data-id="${escapeHtml(folder.id)}" draggable="true" style="--stagger:${index + 1}">
           ${colorDot}
           <svg class="folder-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
@@ -787,7 +783,7 @@ function renderPrompts() {
 
         const imagesHtml = (p.images && p.images.length > 0)
             ? `<div class="card-images">${p.images.map((img, idx) => {
-                return `<img class="card-image-thumb" src="" data-filename="${img}" data-prompt-id="${p.id}" data-img-idx="${idx}" alt="Image ${idx + 1}">`;
+                return `<img class="card-image-thumb" src="" data-filename="${escapeHtml(img)}" data-prompt-id="${escapeHtml(p.id)}" data-img-idx="${idx}" alt="Image ${idx + 1}">`;
             }).join('')}</div>`
             : '';
 
@@ -797,7 +793,7 @@ function renderPrompts() {
 
         const folder = folders.find(f => f.id === activeFolderId);
         const colorStripe = (folder && folder.color)
-            ? `<div class="card-color-stripe" style="background:${folder.color}"></div>`
+            ? `<div class="card-color-stripe" style="background:${escapeHtml(folder.color)}"></div>`
             : '';
 
         const starClass = p.favorite ? 'star-btn active' : 'star-btn';
@@ -805,29 +801,29 @@ function renderPrompts() {
         const copyLabel = hasVariables ? 'Fill & Copy' : 'Copy';
 
         return `
-      <div class="prompt-card${p.favorite ? ' is-favorite' : ''}" data-id="${p.id}" style="animation-delay: ${i * 0.06}s" draggable="true">
+      <div class="prompt-card${p.favorite ? ' is-favorite' : ''}" data-id="${escapeHtml(p.id)}" style="animation-delay: ${i * 0.06}s" draggable="true">
         ${colorStripe}
         <div class="card-header">
           <span class="card-name">${escapeHtml(p.name)}</span>
           <div class="card-actions">
-            <button class="card-btn ${starClass}" data-id="${p.id}" title="${p.favorite ? 'Unpin' : 'Pin'}" aria-label="${p.favorite ? 'Unpin prompt' : 'Pin prompt'}">
+            <button class="card-btn ${starClass}" data-id="${escapeHtml(p.id)}" title="${p.favorite ? 'Unpin' : 'Pin'}" aria-label="${p.favorite ? 'Unpin prompt' : 'Pin prompt'}">
               <svg viewBox="0 0 24 24" fill="${p.favorite ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
               </svg>
             </button>
-            <button class="card-btn edit-btn" data-id="${p.id}" title="Edit" aria-label="Edit prompt">
+            <button class="card-btn edit-btn" data-id="${escapeHtml(p.id)}" title="Edit" aria-label="Edit prompt">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
                 <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
               </svg>
             </button>
-            <button class="card-btn copy-btn" data-id="${p.id}" title="${copyLabel}" aria-label="${hasVariables ? 'Fill in variables and copy prompt' : 'Copy prompt'}">
+            <button class="card-btn copy-btn" data-id="${escapeHtml(p.id)}" title="${copyLabel}" aria-label="${hasVariables ? 'Fill in variables and copy prompt' : 'Copy prompt'}">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
                 <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
               </svg>
             </button>
-            <button class="card-btn delete-btn" data-id="${p.id}" title="Delete" aria-label="Delete prompt">
+            <button class="card-btn delete-btn" data-id="${escapeHtml(p.id)}" title="Delete" aria-label="Delete prompt">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <polyline points="3 6 5 6 21 6"/>
                 <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
@@ -840,7 +836,7 @@ function renderPrompts() {
         <div class="card-footer">
           <div class="card-tags">${tagsHtml}</div>
           ${dateHtml}
-          <button class="card-copy-main" data-id="${p.id}">
+          <button class="card-copy-main" data-id="${escapeHtml(p.id)}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
               <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>

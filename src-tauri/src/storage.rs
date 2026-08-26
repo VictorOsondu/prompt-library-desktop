@@ -1,8 +1,39 @@
 use crate::{
-    attachments::{valid_filename, validate_stored_image, MAX_IMAGE_BYTES},
+    attachments::{
+        is_content_addressed_filename, valid_filename, validate_stored_image, MAX_IMAGE_BYTES,
+    },
     AppData, Folder, Prompt,
 };
 use rusqlite::{params, Connection, Transaction};
+
+/// Values that the renderer interpolates into HTML attributes must not be able to
+/// terminate the attribute and inject markup. This is deliberately a character
+/// rule rather than a format rule: it has to accept every value a legitimate
+/// library can already contain, including ones migrated from a legacy
+/// `data.json`, because this same validation decides whether an automatic backup
+/// is usable for recovery.
+fn attribute_safe(value: &str) -> bool {
+    !value.chars().any(|character| {
+        matches!(character, '"' | '\'' | '<' | '>' | '&' | '`') || character.is_control()
+    })
+}
+
+/// Identifiers are structural, so an unsafe one is rejected rather than repaired.
+fn valid_identifier(value: &str) -> bool {
+    !value.trim().is_empty() && value.len() <= 128 && attribute_safe(value)
+}
+
+/// Colors reach the renderer inside inline `style` attributes.
+fn valid_hex_color(value: &str) -> bool {
+    let Some(digits) = value.strip_prefix('#') else {
+        return false;
+    };
+    matches!(digits.len(), 3 | 6 | 8)
+        && digits
+            .chars()
+            .all(|character| character.is_ascii_hexdigit())
+}
+
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashSet};
 use std::fmt;
@@ -720,6 +751,9 @@ impl LibraryStorage {
         referenced
     }
 
+    /// Identifiers are interpolated into HTML attributes by the renderer, so they
+    /// are restricted to characters that cannot terminate an attribute value.
+    /// The app generates them from UUIDs, so this rejects nothing it produces.
     fn validate_and_normalize_data(data: &mut AppData) -> Result<(), StorageError> {
         if data.folders.is_empty() {
             return Err(StorageError::new("The backup does not contain any folders"));
@@ -728,7 +762,7 @@ impl LibraryStorage {
         let mut prompt_ids = HashSet::new();
         let normalized_at = crate::now_iso();
         for folder in &mut data.folders {
-            if folder.id.trim().is_empty() || !folder_ids.insert(folder.id.clone()) {
+            if !valid_identifier(&folder.id) || !folder_ids.insert(folder.id.clone()) {
                 return Err(StorageError::new(
                     "The backup contains a missing or duplicate folder identifier",
                 ));
@@ -738,8 +772,13 @@ impl LibraryStorage {
                     "The backup contains an invalid folder name",
                 ));
             }
+            // A color is cosmetic, so an unusable one is dropped rather than
+            // failing the whole library.
+            if !folder.color.is_empty() && !valid_hex_color(&folder.color) {
+                folder.color = String::new();
+            }
             for prompt in &mut folder.prompts {
-                if prompt.id.trim().is_empty() || !prompt_ids.insert(prompt.id.clone()) {
+                if !valid_identifier(&prompt.id) || !prompt_ids.insert(prompt.id.clone()) {
                     return Err(StorageError::new(
                         "The backup contains a missing or duplicate prompt identifier",
                     ));
@@ -752,7 +791,11 @@ impl LibraryStorage {
                 if prompt.text.trim().is_empty() || prompt.text.chars().count() > 100_000 {
                     return Err(StorageError::new("The backup contains invalid prompt text"));
                 }
-                if prompt.images.iter().any(|name| !valid_filename(name)) {
+                if prompt
+                    .images
+                    .iter()
+                    .any(|name| !valid_filename(name) || !attribute_safe(name))
+                {
                     return Err(StorageError::new(
                         "The backup contains an invalid attachment name",
                     ));
@@ -765,15 +808,17 @@ impl LibraryStorage {
                 }
             }
         }
-        if !data.sidebar_background.is_empty() && !valid_filename(&data.sidebar_background) {
-            return Err(StorageError::new(
-                "The backup contains an invalid background attachment",
-            ));
+        // Backgrounds and the accent color are cosmetic. Drop unusable values so a
+        // recoverable library is never discarded over decoration.
+        for background in [&mut data.sidebar_background, &mut data.main_background] {
+            let usable = background.is_empty()
+                || (valid_filename(background) && is_content_addressed_filename(background));
+            if !usable {
+                background.clear();
+            }
         }
-        if !data.main_background.is_empty() && !valid_filename(&data.main_background) {
-            return Err(StorageError::new(
-                "The backup contains an invalid background attachment",
-            ));
+        if !valid_hex_color(&data.accent_color) {
+            data.accent_color = crate::default_accent_color();
         }
         if data.theme != "dark" && data.theme != "light" {
             data.theme = "dark".to_string();
@@ -1680,6 +1725,119 @@ mod tests {
         let result = storage.restore_portable(&archive_path, &data, &image_dir);
         assert!(result.is_err());
         assert!(!directory.join("unsafe.png").exists());
+
+        fs::remove_dir_all(directory).expect("remove test directory");
+    }
+
+    #[test]
+    fn portable_restore_rejects_markup_in_identifiers_colors_and_attachment_names() {
+        let directory = temporary_directory("portable-markup-safety");
+        let image_dir = directory.join("images");
+        fs::create_dir_all(&image_dir).expect("create image directory");
+        let (storage, data) =
+            LibraryStorage::load_or_initialize(&directory).expect("initialize storage");
+
+        // Every value below is interpolated into an HTML attribute by the renderer.
+        // A quote in any of them terminates the attribute and injects markup into a
+        // webview that exposes the full Tauri IPC surface.
+        let folder_id_payload = "f\" onmouseover=\"alert(1)";
+        let prompt_id_payload = "p\" onmouseover=\"alert(1)";
+        let attachment_payload = "x\" onerror=\"alert(1)\" data-x=\".png";
+
+        // Structural values cannot be repaired, so a hostile one fails the restore.
+        for (label, hostile) in [
+            ("folder id", {
+                let mut hostile = data.clone();
+                hostile.folders[0].id = folder_id_payload.into();
+                hostile
+            }),
+            ("prompt id", {
+                let mut hostile = data.clone();
+                hostile.folders[0].prompts.push(Prompt {
+                    id: prompt_id_payload.into(),
+                    name: "Markup Prompt".into(),
+                    text: "This archive must be rejected.".into(),
+                    tags: vec![],
+                    images: vec![],
+                    created_at: "2026-08-24T10:00:00Z".into(),
+                    updated_at: "2026-08-24T10:00:00Z".into(),
+                    favorite: false,
+                });
+                hostile
+            }),
+            ("attachment name", {
+                let mut hostile = data.clone();
+                hostile.folders[0].prompts.push(Prompt {
+                    id: "markup-prompt".into(),
+                    name: "Markup Prompt".into(),
+                    text: "This archive must be rejected.".into(),
+                    tags: vec![],
+                    images: vec![attachment_payload.into()],
+                    created_at: "2026-08-24T10:00:00Z".into(),
+                    updated_at: "2026-08-24T10:00:00Z".into(),
+                    favorite: false,
+                });
+                hostile
+            }),
+        ] {
+            let archive_path = directory.join(format!("markup-{}.zip", label.replace(' ', "-")));
+            let archive_file = File::create(&archive_path).expect("create markup archive");
+            let mut archive = ZipWriter::new(archive_file);
+            let options = SimpleFileOptions::default();
+            let envelope = BackupEnvelope {
+                format: BACKUP_FORMAT,
+                version: BACKUP_VERSION,
+                created_at: crate::now_iso(),
+                data: &hostile,
+            };
+            archive
+                .start_file(PORTABLE_LIBRARY_ENTRY, options)
+                .expect("start library entry");
+            archive
+                .write_all(&serde_json::to_vec(&envelope).expect("serialize library"))
+                .expect("write library entry");
+            if label == "attachment name" {
+                archive
+                    .start_file(format!("attachments/{attachment_payload}"), options)
+                    .expect("start markup attachment");
+                archive.write_all(&test_png()).expect("write attachment");
+            }
+            archive.finish().expect("finish markup archive");
+
+            assert!(
+                storage
+                    .restore_portable(&archive_path, &data, &image_dir)
+                    .is_err(),
+                "restore accepted markup in {label}"
+            );
+        }
+
+        // Cosmetic values are repaired instead, so decoration never costs a library.
+        let mut cosmetic = data.clone();
+        cosmetic.folders[0].color = "red\" onmouseover=\"alert(1)".into();
+        cosmetic.accent_color = "blue\" onmouseover=\"alert(1)".into();
+        cosmetic.main_background = "bg\" onerror=\"alert(1)\" data-x=\".png".into();
+        LibraryStorage::validate_and_normalize_data(&mut cosmetic)
+            .expect("normalize cosmetic data");
+        assert_eq!(cosmetic.folders[0].color, "");
+        assert_eq!(cosmetic.accent_color, crate::default_accent_color());
+        assert_eq!(cosmetic.main_background, "");
+
+        // A legacy library whose attachments predate content addressing still has to
+        // survive validation, because this decides whether a backup can be recovered.
+        let mut legacy = data.clone();
+        legacy.folders[0].prompts.push(Prompt {
+            id: "legacy-prompt".into(),
+            name: "Legacy Prompt".into(),
+            text: "Migrated from data.json.".into(),
+            tags: vec![],
+            images: vec!["my-holiday-photo.png".into()],
+            created_at: "2026-08-24T10:00:00Z".into(),
+            updated_at: "2026-08-24T10:00:00Z".into(),
+            favorite: false,
+        });
+        LibraryStorage::validate_and_normalize_data(&mut legacy)
+            .expect("legacy attachment names must remain valid");
 
         fs::remove_dir_all(directory).expect("remove test directory");
     }

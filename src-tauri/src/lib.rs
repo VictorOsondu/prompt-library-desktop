@@ -96,7 +96,7 @@ fn default_background_visibility() -> f32 {
     0.24
 }
 
-fn default_accent_color() -> String {
+pub fn default_accent_color() -> String {
     "#79BFFF".into()
 }
 
