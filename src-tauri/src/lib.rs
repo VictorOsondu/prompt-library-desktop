@@ -1198,6 +1198,22 @@ fn window_close(app: AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Must be registered first so a second launch is intercepted before any
+        // state is built.
+        //
+        // Closing the window hides the app to the tray rather than quitting, and
+        // autostart can launch it hidden at login, so relaunching from the Start
+        // menu or Dock is an ordinary thing for a user to do. Without this guard
+        // that starts a second process holding its own copy of the library, and
+        // because saving rewrites every folder and prompt from memory, whichever
+        // instance saves last silently discards the other's work.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
