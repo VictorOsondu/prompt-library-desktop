@@ -17,3 +17,6 @@ desktop.ini
 
 # Tauri build output
 src-tauri/target/
+
+# Tauri generated schemas (regenerated on build)
+src-tauri/gen/schemas/
