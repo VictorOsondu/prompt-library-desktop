@@ -13,7 +13,15 @@ safe local storage, and low-maintenance operation.
 - Do not require an account, cloud service, API key, terminal, or configuration
   file for normal use.
 - Do not bundle third-party prompt packs unless their license and attribution
-  have been explicitly reviewed and recorded. The current product ships empty.
+  have been explicitly reviewed and recorded. The library still starts empty;
+  the starter pack in `src-tauri/src/starter.rs` is original to this project and
+  is only ever added when the user asks for it, from the first-run screen or
+  from Settings. Keep it that way: no prompt should appear without a choice.
+- prompts.chat was reviewed as a source. Its prompt data is CC0 1.0, so reuse
+  would be permitted, but its entries use dated roleplay framing, contain
+  grammar errors and template artifacts, and use no variables, so nothing was
+  copied. Recorded here so the review does not have to be repeated.
+- Keep medical, legal, and financial advice prompts out of the shipped pack.
 - Keep branding descriptive and provider-neutral. Do not rename the product to
   imply affiliation with an AI vendor.
 - Preserve the MIT license, upstream attribution in `NOTICE`, and Git history.

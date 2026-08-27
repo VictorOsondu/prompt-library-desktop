@@ -54,6 +54,10 @@ can read it. See [SECURITY.md](SECURITY.md) for the full threat model.
 
 **Easy first use**
 - A guided empty-library screen makes the first action obvious
+- Optional starter pack: 24 ready-made prompts for personal, work, and team use,
+  every one built around fill-in `{{variables}}`
+- The library starts empty; starter prompts are only ever added if you ask for
+  them, and Settings can clear everything for a fresh start
 - Prompt name and text stay front and center; tags and images appear only when needed
 - Data remains private by default and is stored on the user's device
 
@@ -172,6 +176,7 @@ prompt-library-desktop/
 │   ├── src/lib.rs         # App state, commands, windows, and tray
 │   ├── src/storage.rs     # SQLite, backups, restore, and recovery
 │   ├── src/attachments.rs # Image validation and safe local storage
+│   ├── src/starter.rs     # Optional starter prompts, original to this project
 │   ├── src/main.rs        # Entry point
 │   ├── tauri.conf.json    # App config
 │   ├── capabilities/      # Permission definitions

@@ -754,7 +754,7 @@ impl LibraryStorage {
     /// Identifiers are interpolated into HTML attributes by the renderer, so they
     /// are restricted to characters that cannot terminate an attribute value.
     /// The app generates them from UUIDs, so this rejects nothing it produces.
-    fn validate_and_normalize_data(data: &mut AppData) -> Result<(), StorageError> {
+    pub(crate) fn validate_and_normalize_data(data: &mut AppData) -> Result<(), StorageError> {
         if data.folders.is_empty() {
             return Err(StorageError::new("The backup does not contain any folders"));
         }

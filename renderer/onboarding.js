@@ -9,6 +9,9 @@
                 primaryLabel: 'Create Your First Prompt',
                 showRestore: true,
                 showPrivacy: true,
+                // Offered only here. The library ships empty, so adding the
+                // starter pack is always something the user chose.
+                showStarter: true,
             };
         }
         if (query && folderPromptCount === 0) {
@@ -20,6 +23,7 @@
                 primaryLabel: 'Clear Search',
                 showRestore: false,
                 showPrivacy: false,
+                showStarter: false,
             };
         }
         return {
@@ -30,6 +34,7 @@
             primaryLabel: 'Create a Prompt',
             showRestore: false,
             showPrivacy: false,
+            showStarter: false,
         };
     }
 

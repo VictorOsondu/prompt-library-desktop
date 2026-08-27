@@ -1,6 +1,6 @@
 # Project Memory
 
-Last updated: 2026-08-25
+Last updated: 2026-08-27
 
 This is durable project context for future maintainers and coding agents. It
 records decisions that should survive individual work sessions. `ROADMAP.md`
@@ -16,8 +16,10 @@ system looks the way it does.
 - Libraries are local and private by default. Accounts, sign-in, cloud sync,
   required API keys, and community features are out of scope.
 - No third-party prompt pack is bundled. A previous pack was removed because
-  its reuse rights were not established. Future content needs explicit license
-  review and attribution before inclusion.
+  its reuse rights were not established. The starter pack that ships now is
+  original to this project; prompts.chat was reviewed as a source and rejected
+  on quality rather than licence (its data is CC0 1.0). Future third-party
+  content still needs explicit license review and attribution before inclusion.
 - The project remains MIT licensed and preserves upstream attribution in
   `NOTICE` and repository history.
 - Official installers must not be described as signed or production-ready until
@@ -59,6 +61,7 @@ modules so Node can test it without browser tooling:
 - `renderer/onboarding.js`: first-run empty-state and editor copy models.
 - `renderer/templates.js`: ordered, case-insensitive `{{variable}}` discovery,
   readable field labels, and substitution at copy time.
+- `renderer/escape.js`: HTML escaping that is safe in attribute position.
 
 Script order in `renderer/index.html` matters: pure modules load before
 `app.js`. The quick-save window creates prompts but does not copy them, so prompt
@@ -100,6 +103,14 @@ variable resolution currently belongs only to main-window copy actions.
   protects the UI from pathological prompts.
 - Backup, restore, startup recovery, and library-health controls are available
   in the interface.
+- An optional starter pack of 24 original prompts across Personal, Work, and
+  Organisation is offered on the first-run screen and in Settings. The library
+  still starts empty; nothing is added without the user choosing it. Adding is
+  idempotent by folder and prompt name, so it never duplicates or overwrites an
+  edited prompt.
+- Settings can clear the library for a fresh start. It preserves the existing
+  database and attachments into the recovery folder first, so it is a reset the
+  user can walk back from rather than a delete.
 - Autostart is opt-in. The main window can hide to the system tray, and the
   configurable global shortcut opens the quick-save window.
 
@@ -132,10 +143,10 @@ variable resolution currently belongs only to main-window copy actions.
 
 As of this update, the normal suite contains:
 
-- 11 Node tests for onboarding, prompt-variable behavior, and HTML escaping.
-- 17 Rust tests covering SQLite initialization/migration, backup/restore,
-  integrity/recovery, attachment validation/cleanup, and rejection of markup in
-  restored identifiers and attachment names.
+- 12 Node tests for onboarding, prompt-variable behavior, and HTML escaping.
+- 24 Rust tests covering SQLite initialization/migration, backup/restore,
+  integrity/recovery, attachment validation/cleanup, rejection of markup in
+  restored identifiers and attachment names, and starter-pack merging.
 
 Expected clean handoff commands:
 

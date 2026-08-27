@@ -211,6 +211,21 @@
             </div>
             <button class="btn-secondary library-health-btn" id="checkLibraryHealthBtn" type="button">Check Now</button>
           </div>
+          <div class="library-health-row">
+            <div>
+              <div class="settings-media-title">Starter prompts</div>
+              <div class="library-health-status" id="starterPromptsStatus" role="status" aria-live="polite">Add a small set of ready-made prompts for personal, work, and team use.</div>
+            </div>
+            <button class="btn-secondary library-health-btn" id="addStarterPromptsBtn" type="button">Add to Library</button>
+          </div>
+          <div class="library-health-row">
+            <div>
+              <div class="settings-media-title">Start fresh</div>
+              <div class="library-health-status" id="resetLibraryStatus" role="status" aria-live="polite">Empty the library and begin again.</div>
+            </div>
+            <button class="btn-secondary library-health-btn library-reset-btn" id="resetLibraryBtn" type="button">Clear Library</button>
+          </div>
+          <p class="library-backup-warning">Clearing keeps a copy of your current library and attachments in the app's recovery folder, so nothing is deleted outright.</p>
         </div>
       </div>
       <div class="settings-footer">
@@ -347,6 +362,7 @@
         <p class="empty-state-description" id="emptyStateDescription">Save instructions you reuse so they are always easy to find and copy.</p>
         <div class="empty-state-actions">
           <button class="btn-primary empty-state-primary" id="emptyStatePrimary" type="button">Create Your First Prompt</button>
+          <button class="btn-secondary empty-state-starter" id="emptyStateStarter" type="button">Add Starter Prompts</button>
           <button class="btn-secondary empty-state-secondary" id="emptyStateSecondary" type="button">Restore a Backup</button>
         </div>
         <p class="empty-state-privacy" id="emptyStatePrivacy">Private by default · Stored only on this device</p>

@@ -1,4 +1,5 @@
 mod attachments;
+mod starter;
 mod storage;
 
 use attachments::{valid_filename, AttachmentStore, MAX_IMAGE_BYTES};
@@ -386,6 +387,78 @@ fn start_fresh_library(
         .start_fresh_for_recovery()
         .map_err(|error| error.to_string())?;
     apply_recovery(&state, &app, outcome)
+}
+
+// ─── Starter Pack and Reset ─────────────────────────────────────
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StarterResult {
+    pub added: usize,
+    pub folders: Vec<Folder>,
+}
+
+/// Add the optional starter prompts. Safe to call more than once: it skips
+/// anything already present by name and never overwrites an edited prompt.
+#[tauri::command]
+fn add_starter_prompts(state: State<'_, AppState>) -> Result<StarterResult, String> {
+    state.ensure_ready()?;
+    let added = {
+        let mut data = state
+            .data
+            .lock()
+            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+        starter::merge_into(&mut data.folders, &now_iso())
+    };
+    state.save()?;
+    Ok(StarterResult {
+        added,
+        folders: state.folders()?,
+    })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResetResult {
+    pub folders: Vec<Folder>,
+    /// Where the previous library was kept, so the UI can tell the user their
+    /// data was moved rather than destroyed.
+    pub preserved_database: Option<String>,
+}
+
+/// Clear the library for a fresh start.
+///
+/// The data-safety rules forbid deleting a library outright, so the existing
+/// database and attachments are preserved into the recovery folder first. This
+/// is a reset the user can walk back from, not a delete.
+#[tauri::command]
+fn reset_library(state: State<'_, AppState>, app: AppHandle) -> Result<ResetResult, String> {
+    state.ensure_ready()?;
+    state
+        .storage
+        .preserve_attachments_for_recovery(state.attachments.directory())
+        .map_err(|error| error.to_string())?;
+    let outcome = state
+        .storage
+        .start_fresh_for_recovery()
+        .map_err(|error| error.to_string())?;
+
+    let preserved_database = outcome.preserved_database.clone();
+    let mut data = outcome.data;
+    if configure_shortcut(&app, &data.shortcut).is_err() {
+        data.shortcut = default_shortcut();
+        configure_shortcut(&app, &data.shortcut)?;
+    }
+    *state
+        .data
+        .lock()
+        .map_err(|_| "The prompt library is temporarily unavailable".to_string())? = data;
+
+    let _ = app.emit("folders-changed", ());
+    Ok(ResetResult {
+        folders: state.folders()?,
+        preserved_database,
+    })
 }
 
 // ─── Folder Commands ────────────────────────────────────────────
@@ -1363,6 +1436,8 @@ pub fn run() {
             set_appearance_settings,
             backup_library,
             restore_library,
+            add_starter_prompts,
+            reset_library,
             close_quicksave,
             window_minimize,
             window_maximize,

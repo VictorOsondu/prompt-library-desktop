@@ -327,6 +327,10 @@ function renderEmptyState(folderPromptCount, query) {
     emptyStatePrimary.textContent = model.primaryLabel;
     emptyStateSecondary.hidden = !model.showRestore;
     emptyStatePrivacy.hidden = !model.showPrivacy;
+    // Declared here rather than at the top of the file because the starter
+    // controls are defined further down, next to the rest of their behaviour.
+    const starterButton = document.getElementById('emptyStateStarter');
+    if (starterButton) starterButton.hidden = !model.showStarter;
 }
 
 window.addEventListener('app-error', (event) => {
@@ -1715,6 +1719,72 @@ async function refreshLibraryHealth() {
 }
 
 checkLibraryHealthBtn?.addEventListener('click', () => refreshLibraryHealth());
+
+// ─── Starter Prompts and Reset ──────────────────────────────────
+
+const addStarterPromptsBtn = $('#addStarterPromptsBtn');
+const starterPromptsStatus = $('#starterPromptsStatus');
+const resetLibraryBtn = $('#resetLibraryBtn');
+const resetLibraryStatus = $('#resetLibraryStatus');
+const emptyStateStarter = $('#emptyStateStarter');
+
+async function addStarterPrompts(button, status) {
+    if (button) button.disabled = true;
+    if (status) status.textContent = 'Adding starter prompts...';
+    try {
+        const result = await invoke('add_starter_prompts');
+        folders = result.folders;
+        if (!activeFolderId || !folders.some(f => f.id === activeFolderId)) {
+            activeFolderId = folders[0] ? folders[0].id : null;
+        }
+        renderFolders();
+        renderPrompts();
+        const message = result.added > 0
+            ? `Added ${result.added} starter prompt${result.added === 1 ? '' : 's'}.`
+            : 'Starter prompts are already in your library.';
+        if (status) status.textContent = message;
+        showToast(message);
+    } catch (error) {
+        if (status) status.textContent = `Could not add them: ${String(error).replace(/^Error:\s*/, '')}`;
+    } finally {
+        if (button) button.disabled = false;
+    }
+}
+
+addStarterPromptsBtn?.addEventListener('click', () => addStarterPrompts(addStarterPromptsBtn, starterPromptsStatus));
+emptyStateStarter?.addEventListener('click', () => addStarterPrompts(emptyStateStarter, null));
+
+resetLibraryBtn?.addEventListener('click', async () => {
+    const confirmed = await showConfirm(
+        'Clear the library?',
+        'Every folder and prompt is removed. A copy of your current library and attachments is kept in the app\'s recovery folder, so this can be undone by restoring it.',
+        'Clear Library'
+    );
+    if (!confirmed) return;
+
+    resetLibraryBtn.disabled = true;
+    if (resetLibraryStatus) resetLibraryStatus.textContent = 'Clearing the library...';
+    try {
+        const result = await invoke('reset_library');
+        folders = result.folders;
+        activeFolderId = folders[0] ? folders[0].id : null;
+        searchInput.value = '';
+        renderFolders();
+        renderPrompts();
+        if (resetLibraryStatus) {
+            resetLibraryStatus.textContent = result.preservedDatabase
+                ? 'Library cleared. The previous one was kept in the recovery folder.'
+                : 'Library cleared.';
+        }
+        showToast('Library cleared');
+    } catch (error) {
+        if (resetLibraryStatus) {
+            resetLibraryStatus.textContent = `Could not clear it: ${String(error).replace(/^Error:\s*/, '')}`;
+        }
+    } finally {
+        resetLibraryBtn.disabled = false;
+    }
+});
 
 let automaticRecoveryAvailable = false;
 

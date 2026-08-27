@@ -24,3 +24,14 @@ test('the first prompt editor uses explicit guidance', () => {
     assert.equal(first.saveLabel, 'Create First Prompt');
     assert.equal(edit.saveLabel, 'Save Changes');
 });
+
+test('offers the starter pack only on first run', () => {
+    const firstRun = getEmptyStateModel({ folderPromptCount: 0, totalPromptCount: 0, query: '' });
+    assert.strictEqual(firstRun.showStarter, true);
+
+    const emptyFolder = getEmptyStateModel({ folderPromptCount: 0, totalPromptCount: 12, query: '' });
+    assert.strictEqual(emptyFolder.showStarter, false);
+
+    const noMatches = getEmptyStateModel({ folderPromptCount: 0, totalPromptCount: 12, query: 'zzz' });
+    assert.strictEqual(noMatches.showStarter, false);
+});
