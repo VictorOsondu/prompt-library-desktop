@@ -7335,3 +7335,55 @@ Final Settings + Shell Stability
 .main-header-right .search-box {
   order: 0 !important;
 }
+
+/* ═══════════════════════════════════════════════════════════════
+   Rounded window shell
+   ═══════════════════════════════════════════════════════════════
+
+   The window is frameless (decorations: false), so macOS draws no
+   rounded corners of its own and the shell was a hard rectangle.
+   The window is now transparent, and the content is clipped to a
+   12px radius -- the corner radius macOS itself uses since Big Sur.
+
+   clip-path rather than border-radius plus overflow: hidden, because
+   the dialogs, toast, and overlays are position: fixed siblings of
+   the layout. Overflow does not clip fixed descendants; clip-path
+   does, since it makes the element their containing block. Body is
+   already full-bleed, so that reparenting changes nothing visually.
+
+   Both html and body must be transparent. CSS propagates the root
+   element's background to the window canvas, and when the root is
+   transparent it promotes the body's background instead -- painted
+   across the whole window, ignoring the clip. That is why clipping
+   body alone left the corners square: the clip was applied, but the
+   colour had already been lifted out of it.
+
+   With both transparent, nothing reaches the canvas and the opaque
+   fill moves to .window-backdrop, which sits inside body and is
+   therefore clipped. It goes behind the body::before/after ambient
+   glow blobs, which own z-index -1.
+   ═══════════════════════════════════════════════════════════════ */
+
+html,
+body {
+  background: transparent !important;
+}
+
+body {
+  clip-path: inset(0 round var(--window-radius, 12px));
+}
+
+.window-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  background: var(--bg-base);
+  pointer-events: none;
+  transition: background var(--transition-slow);
+}
+
+/* A maximized or fullscreen window is edge to edge, where a rounded
+   corner would show desktop through the screen corner. */
+body.window-maximized {
+  clip-path: none;
+}

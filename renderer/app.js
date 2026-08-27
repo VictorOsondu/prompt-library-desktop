@@ -1422,8 +1422,35 @@ themeToggleBtn?.addEventListener('click', () => {
 
 // Window controls
 $('#winMinimize').addEventListener('click', () => invoke('window_minimize'));
-$('#winMaximize').addEventListener('click', () => invoke('window_maximize'));
+$('#winMaximize').addEventListener('click', async () => {
+    await invoke('window_maximize');
+    syncWindowMaximized();
+});
 $('#winClose').addEventListener('click', () => invoke('window_close'));
+
+// The frameless shell is clipped to rounded corners, which would show the
+// desktop through the screen corners once the window is edge to edge. Drop the
+// clip while maximized or fullscreen. Read through the window API rather than
+// tracking our own flag, so a maximize the app did not initiate -- the green
+// button, a double-clicked title bar, an OS snap -- stays in sync.
+async function syncWindowMaximized() {
+    try {
+        const api = window.__TAURI__ && window.__TAURI__.window;
+        if (!api || !api.getCurrentWindow) return;
+        const current = api.getCurrentWindow();
+        const [maximized, fullscreen] = await Promise.all([
+            current.isMaximized(),
+            current.isFullscreen(),
+        ]);
+        document.body.classList.toggle('window-maximized', maximized || fullscreen);
+    } catch (error) {
+        // Keep the rounded shell rather than flashing square corners.
+        console.warn('Could not read window state:', error);
+    }
+}
+
+window.addEventListener('resize', syncWindowMaximized);
+syncWindowMaximized();
 
 // ─── Settings Panel ─────────────────────────────────────────────
 const settingsOverlay = $('#settingsOverlay');
