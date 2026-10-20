@@ -82,6 +82,58 @@ for (const width of WIDTHS) {
     );
 }
 
+// Exercise the two UI paths most affected by the readiness work: the
+// confirmation focus cycle and bounded rendering of a large folder.
+await page.locator('body.app-ready').waitFor();
+await page.evaluate(() => {
+    folders = [{
+        id: 'layout-check-folder',
+        name: 'Layout check',
+        color: '',
+        prompts: Array.from({ length: 250 }, (_, index) => ({
+            id: `layout-check-${index}`,
+            name: `Prompt ${index}`,
+            text: 'A short prompt for layout verification.',
+            tags: [],
+            images: [],
+            created_at: '2026-01-01T00:00:00Z',
+            updated_at: '2026-01-01T00:00:00Z',
+            favorite: false,
+        })),
+    }];
+    activeFolderId = 'layout-check-folder';
+    renderPrompts();
+});
+if (await page.locator('.prompt-card').count() !== 100) {
+    failures.push('Large folder did not stop at the first 100 cards.');
+}
+await page.locator('.show-more-prompts').click();
+if (await page.locator('.prompt-card').count() !== 200) {
+    failures.push('Show more did not reveal the next 100 cards.');
+}
+if (!await page.locator('.prompt-card').nth(100).locator('.copy-btn').evaluate(
+    element => element === document.activeElement
+)) {
+    failures.push('Show more did not move keyboard focus to the new cards.');
+}
+
+await page.locator('#addPromptBtn').focus();
+await page.evaluate(() => { window.layoutConfirmation = showConfirm('Check focus', 'Check dialog navigation'); });
+if (!await page.locator('#confirmCancel').evaluate(element => element === document.activeElement)) {
+    failures.push('Confirmation did not focus Cancel.');
+}
+await page.keyboard.press('Shift+Tab');
+if (!await page.locator('#confirmOk').evaluate(element => element === document.activeElement)) {
+    failures.push('Confirmation did not trap backward keyboard focus.');
+}
+await page.keyboard.press('Escape');
+if (!await page.locator('#addPromptBtn').evaluate(element => element === document.activeElement)) {
+    failures.push('Confirmation did not restore keyboard focus.');
+}
+if (await page.evaluate(() => document.querySelector('#confirmOverlay').classList.contains('active'))) {
+    failures.push('Escape did not close the confirmation dialog.');
+}
+
 await browser.close();
 
 if (failures.length > 0) {

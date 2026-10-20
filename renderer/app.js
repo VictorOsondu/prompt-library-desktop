@@ -64,6 +64,8 @@ let modalReturnFocus = null;
 let variableDialogResolve = null;
 let variableReturnFocus = null;
 let currentSort = 'newest';
+let visiblePromptCount = 100;
+let visiblePromptKey = '';
 let appSettings = {
     theme: 'dark',
     shortcut: 'CommandOrControl+Shift+S',
@@ -583,38 +585,39 @@ async function hydrateSettings(settings) {
 
 // ─── Confirmation Dialog ───────────────────────────────────────
 let confirmResolve = null;
+let confirmReturnFocus = null;
 
 function showConfirm(title, desc, confirmLabel = 'Delete') {
+    if (confirmResolve) return Promise.reject(new Error('A confirmation is already open'));
+    confirmReturnFocus = document.activeElement;
     confirmTitle.textContent = title;
     confirmDesc.textContent = desc;
     confirmOk.textContent = confirmLabel;
+    confirmOverlay.removeAttribute('inert');
+    confirmOverlay.setAttribute('aria-hidden', 'false');
     confirmOverlay.classList.add('active');
+    confirmCancel.focus();
     return new Promise((resolve) => {
         confirmResolve = resolve;
     });
 }
 
-confirmOk.addEventListener('click', () => {
+function closeConfirm(confirmed) {
     confirmOverlay.classList.remove('active');
-    if (confirmResolve) confirmResolve(true);
+    confirmOverlay.setAttribute('aria-hidden', 'true');
+    confirmOverlay.setAttribute('inert', '');
+    if (confirmResolve) confirmResolve(confirmed);
     confirmResolve = null;
     confirmOk.textContent = 'Delete';
-});
+    if (confirmReturnFocus?.isConnected) confirmReturnFocus.focus();
+    confirmReturnFocus = null;
+}
 
-confirmCancel.addEventListener('click', () => {
-    confirmOverlay.classList.remove('active');
-    if (confirmResolve) confirmResolve(false);
-    confirmResolve = null;
-    confirmOk.textContent = 'Delete';
-});
+confirmOk.addEventListener('click', () => closeConfirm(true));
+confirmCancel.addEventListener('click', () => closeConfirm(false));
 
 confirmOverlay.addEventListener('click', (e) => {
-    if (e.target === confirmOverlay) {
-        confirmOverlay.classList.remove('active');
-        if (confirmResolve) confirmResolve(false);
-        confirmResolve = null;
-        confirmOk.textContent = 'Delete';
-    }
+    if (e.target === confirmOverlay) closeConfirm(false);
 });
 
 // ─── Sidebar Collapse / Expand ─────────────────────────────────
@@ -763,6 +766,11 @@ function renderPrompts() {
 
     folderTitle.textContent = folder.name;
     const query = searchInput.value.toLowerCase().trim();
+    const promptKey = `${activeFolderId}\u0000${query}\u0000${currentSort}`;
+    if (promptKey !== visiblePromptKey) {
+        visiblePromptKey = promptKey;
+        visiblePromptCount = 100;
+    }
     let prompts = folder.prompts;
 
     if (query) {
@@ -788,7 +796,7 @@ function renderPrompts() {
     promptGrid.style.display = 'grid';
     emptyState.style.display = 'none';
 
-    promptGrid.innerHTML = prompts.map((p, i) => {
+    promptGrid.innerHTML = prompts.slice(0, visiblePromptCount).map((p, i) => {
         const allTags = (p.tags || []).filter(t => t.trim());
         const visibleTags = allTags.slice(0, 3);
         const extraCount = allTags.length - 3;
@@ -809,7 +817,6 @@ function renderPrompts() {
             ? `<span class="card-date">${formatDate(p.updated_at || p.created_at)}</span>`
             : '';
 
-        const folder = folders.find(f => f.id === activeFolderId);
         const colorStripe = (folder && folder.color)
             ? `<div class="card-color-stripe" style="background:${escapeHtml(folder.color)}"></div>`
             : '';
@@ -819,7 +826,7 @@ function renderPrompts() {
         const copyLabel = hasVariables ? 'Fill & Copy' : 'Copy';
 
         return `
-      <div class="prompt-card${p.favorite ? ' is-favorite' : ''}" data-id="${escapeHtml(p.id)}" style="animation-delay: ${i * 0.06}s" draggable="true">
+      <div class="prompt-card${p.favorite ? ' is-favorite' : ''}" data-id="${escapeHtml(p.id)}" style="animation-delay: ${Math.min(i * 0.06, 0.24)}s" draggable="true">
         ${colorStripe}
         <div class="card-header">
           <span class="card-name">${escapeHtml(p.name)}</span>
@@ -849,7 +856,7 @@ function renderPrompts() {
             </button>
           </div>
         </div>
-        <p class="card-preview">${escapeHtml(p.text)}</p>
+        <p class="card-preview">${escapeHtml(p.text.length > 400 ? `${p.text.slice(0, 400)}…` : p.text)}</p>
         ${imagesHtml}
         <div class="card-footer">
           <div class="card-tags">${tagsHtml}</div>
@@ -865,6 +872,22 @@ function renderPrompts() {
       </div>
     `;
     }).join('');
+
+    if (prompts.length > visiblePromptCount) {
+        const remaining = prompts.length - visiblePromptCount;
+        const more = document.createElement('button');
+        more.type = 'button';
+        more.className = 'btn-secondary show-more-prompts';
+        more.textContent = `Show more prompts (${remaining} remaining)`;
+        more.addEventListener('click', () => {
+            const previousCount = visiblePromptCount;
+            visiblePromptCount += 100;
+            renderPrompts();
+            promptGrid.querySelectorAll('.prompt-card')[previousCount]
+                ?.querySelector('.copy-btn')?.focus();
+        });
+        promptGrid.append(more);
+    }
 
     // Card action handlers
     promptGrid.querySelectorAll('.copy-btn, .card-copy-main').forEach(btn => {
@@ -1656,17 +1679,33 @@ backupLibraryBtn?.addEventListener('click', async () => {
     }
 });
 
-restoreLibraryBtn?.addEventListener('click', async () => {
+async function chooseAndRestoreBackup(recovering = false) {
+    const preview = await invoke('choose_backup_for_restore');
+    if (!preview) return null;
+    const { summary, token } = preview;
+    const filename = summary.path.split(/[\\/]/).pop();
+    const missing = summary.missing_attachment_count;
+    const description = `${filename} contains ${summary.folder_count} folder${summary.folder_count === 1 ? '' : 's'}, ${summary.prompt_count} prompt${summary.prompt_count === 1 ? '' : 's'}, and ${summary.attachment_count} image${summary.attachment_count === 1 ? '' : 's'}. `
+        + (missing
+            ? `${missing} referenced image${missing === 1 ? ' is' : 's are'} missing and will not appear after restore. `
+            : '')
+        + (recovering
+            ? 'Your damaged database and current attachments will be preserved.'
+            : 'This replaces your current library after creating a safety backup.');
     const confirmed = await showConfirm(
-        'Restore a backup?',
-        'This replaces the prompts and attachments currently in the app. A safety copy of your current library will be created first.',
-        'Choose Backup'
+        missing ? 'Restore an incomplete backup?' : 'Restore this backup?',
+        description,
+        missing ? 'Restore Without Missing Images' : 'Restore Backup'
     );
-    if (!confirmed) return;
+    if (!confirmed) return null;
+    return invoke('restore_library', { token, allowIncomplete: missing > 0 });
+}
+
+restoreLibraryBtn?.addEventListener('click', async () => {
 
     setBackupControlsBusy(true, 'Choose the backup you want to restore...');
     try {
-        const result = await invoke('restore_library');
+        const result = await chooseAndRestoreBackup();
         if (!result) {
             libraryBackupStatus.textContent = 'Restore cancelled. Your library was not changed.';
             return;
@@ -1703,8 +1742,10 @@ async function refreshLibraryHealth() {
         const missing = health.missing_attachment_count
             ? ` · ${health.missing_attachment_count} missing attachment${health.missing_attachment_count === 1 ? '' : 's'}`
             : '';
-        libraryHealthStatus.textContent = `Healthy · ${health.prompt_count} prompt${health.prompt_count === 1 ? '' : 's'} · ${health.attachment_count} attachment${health.attachment_count === 1 ? '' : 's'} · ${formatBytes(totalSize)} · ${health.automatic_backup_count} automatic backup${health.automatic_backup_count === 1 ? '' : 's'}${missing}`;
-        libraryHealthStatus.classList.toggle('has-warning', health.missing_attachment_count > 0);
+        const warning = health.backup_warning ? ` ${health.backup_warning}` : '';
+        const needsAttention = health.missing_attachment_count > 0 || !!health.backup_warning;
+        libraryHealthStatus.textContent = `${needsAttention ? 'Needs attention' : 'Healthy'} · ${health.prompt_count} prompt${health.prompt_count === 1 ? '' : 's'} · ${health.attachment_count} attachment${health.attachment_count === 1 ? '' : 's'} · ${formatBytes(totalSize)} · ${health.automatic_backup_count} automatic backup${health.automatic_backup_count === 1 ? '' : 's'}${missing}.${warning}`;
+        libraryHealthStatus.classList.toggle('has-warning', needsAttention);
     } catch (error) {
         libraryHealthStatus.textContent = `Check failed: ${String(error).replace(/^Error:\s*/, '')}`;
         libraryHealthStatus.classList.add('has-warning');
@@ -1841,7 +1882,7 @@ recoverAutomaticBtn?.addEventListener('click', async () => {
 recoverPortableBtn?.addEventListener('click', async () => {
     setRecoveryBusy(true, 'Choose a Prompt Library backup file...');
     try {
-        const result = await invoke('restore_library');
+        const result = await chooseAndRestoreBackup(true);
         if (!result) {
             recoveryDetail.textContent = 'No file was selected. Your library was not changed.';
             return;
@@ -2092,18 +2133,22 @@ document.addEventListener('keydown', async (e) => {
         return;
     }
 
+    if (confirmOverlay.classList.contains('active')) {
+        if (e.key === 'Tab') trapFocusWithin(confirmOverlay, e);
+        if (e.key === 'Escape') {
+            e.preventDefault();
+            closeConfirm(false);
+        }
+        return;
+    }
+
     if (e.key === 'Tab' && modalOverlay.classList.contains('active')) {
         trapFocusWithin(modalOverlay, e);
     }
 
     // Escape closes overlays
     if (e.key === 'Escape') {
-        if (confirmOverlay.classList.contains('active')) {
-            confirmOverlay.classList.remove('active');
-            if (confirmResolve) confirmResolve(false);
-            confirmResolve = null;
-            confirmOk.textContent = 'Delete';
-        } else if (settingsOverlay.classList.contains('active')) {
+        if (settingsOverlay.classList.contains('active')) {
             await closeSettingsPanel();
         } else if (lightboxOverlay.classList.contains('active')) {
             closeLightbox();

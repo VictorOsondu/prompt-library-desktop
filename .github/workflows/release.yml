@@ -1,7 +1,7 @@
 name: Release
 
-# Builds Prompt Library installers for macOS (universal) and Windows
-# and attaches them to a GitHub Release.
+# Builds Prompt Library installers for macOS (universal) and Windows,
+# then creates a draft release only after all checks and smoke tests pass.
 #
 # Trigger by either:
 #   1. Pushing a tag matching `v*.*.*`  (e.g. `git push origin v1.0.1`), or
@@ -16,14 +16,102 @@ on:
       release_tag:
         description: "Tag name (e.g. v1.0.1)"
         required: true
-        default: "v1.0.1"
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
 
 jobs:
+  supply:
+    name: Dependency audit and SBOM
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+      - name: Audit Rust dependencies
+        uses: rustsec/audit-check@v2.0.0
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          working-directory: src-tauri
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Install SBOM generator
+        run: cargo install cargo-cyclonedx --locked --version 0.5.9
+      - name: Generate dependency inventory
+        run: cargo cyclonedx --manifest-path src-tauri/Cargo.toml --format json --target all --override-filename prompt-library-sbom
+      - name: Upload SBOM for release assembly
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-metadata-sbom
+          path: src-tauri/prompt-library-sbom.json
+          if-no-files-found: error
+
+  verify:
+    name: Release checks · ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          fetch-depth: 0
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy,rustfmt
+      - name: Cargo cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - name: Check release identity and source branch
+        shell: bash
+        run: |
+          node scripts/check-release-tag.mjs
+          git merge-base --is-ancestor HEAD origin/main
+      - name: Check formatting and frontend syntax
+        run: npm run check
+      - name: Run tests
+        run: npm test
+      - name: Clippy
+        run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+  layout:
+    name: Release window layout
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install Playwright
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+      - name: Check layout
+        run: npm run check:layout
+
   build:
     name: Build · ${{ matrix.platform }}
+    needs: [verify, layout, supply]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -41,6 +129,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -60,21 +150,85 @@ jobs:
       - name: Install frontend dependencies
         run: npm install
 
-      - name: Build & release with tauri-action
+      - name: Build with tauri-action
         uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
-          releaseName: "Prompt Library ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}"
-          releaseBody: |
-            See the [changelog](https://github.com/${{ github.repository }}/blob/main/ROADMAP.md) for what's new.
-
-            **Downloads**
-            - Windows · `Prompt Library_*_x64-setup.exe`
-            - macOS · `Prompt Library_*_universal.dmg`
-
-            The macOS build is unsigned. The first launch may require right-click → Open.
-          releaseDraft: true
-          prerelease: false
           args: ${{ matrix.args }}
+      - name: Hash the installer
+        run: node scripts/write-checksums.mjs ${{ matrix.platform }}
+      - name: Smoke test macOS disk image
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          dmg_dir="src-tauri/target/universal-apple-darwin/release/bundle/dmg"
+          dmg=$(find "$dmg_dir" -maxdepth 1 -name '*.dmg' -print -quit)
+          test -n "$dmg"
+          mount_dir="$RUNNER_TEMP/prompt-library-mount"
+          mkdir -p "$mount_dir"
+          hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mount_dir"
+          trap 'hdiutil detach "$mount_dir"' EXIT
+          app=$(find "$mount_dir" -maxdepth 1 -name '*.app' -print -quit)
+          test -n "$app"
+          ditto "$app" "$RUNNER_TEMP/Prompt Library Desktop.app"
+          test -x "$RUNNER_TEMP/Prompt Library Desktop.app/Contents/MacOS/prompt-library"
+          identifier=$(plutil -extract CFBundleIdentifier raw -o - "$RUNNER_TEMP/Prompt Library Desktop.app/Contents/Info.plist")
+          test "$identifier" = 'com.promptlibrary.desktop'
+      - name: Smoke test Windows installer
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem 'src-tauri/target/release/bundle/nsis' -Filter '*-setup.exe')
+          if ($installers.Count -ne 1) { throw 'Expected exactly one Windows installer.' }
+          $install = Start-Process $installers[0].FullName -ArgumentList '/S' -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Installer exited with $($install.ExitCode)." }
+          $installed = Join-Path $env:LOCALAPPDATA 'Prompt Library Desktop/prompt-library.exe'
+          if (!(Test-Path $installed)) { throw 'The installed application was not found.' }
+          $uninstallers = @(Get-ChildItem (Split-Path $installed) -Filter 'uninstall*.exe')
+          if ($uninstallers.Count -ne 1) { throw 'The uninstaller was not found.' }
+          $uninstall = Start-Process $uninstallers[0].FullName -ArgumentList '/S' -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0) { throw "Uninstaller exited with $($uninstall.ExitCode)." }
+      - name: Upload checksum for release assembly
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-metadata-${{ matrix.platform }}
+          path: SHA256SUMS-${{ matrix.platform }}.txt
+          if-no-files-found: error
+      - name: Upload macOS installer for release assembly
+        if: matrix.platform == 'macos'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-installer-macos
+          path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+      - name: Upload Windows installer for release assembly
+        if: matrix.platform == 'windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-installer-windows
+          path: src-tauri/target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+
+  metadata:
+    name: Assemble draft release
+    needs: [build, supply]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified installers and metadata
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+      - name: Check and create draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          test -s release-assets/SHA256SUMS-macos.txt
+          test -s release-assets/SHA256SUMS-windows.txt
+          test -s release-assets/prompt-library-sbom.json
+          test "$(find release-assets -maxdepth 1 -name '*.dmg' | wc -l)" -eq 1
+          test "$(find release-assets -maxdepth 1 -name '*-setup.exe' | wc -l)" -eq 1
+          gh release create "$RELEASE_TAG" release-assets/* --draft --verify-tag --title "Prompt Library $RELEASE_TAG" --notes "Unsigned installers. Verify on clean macOS and Windows machines before publishing. See https://github.com/$GH_REPO/blob/main/ROADMAP.md for changes."

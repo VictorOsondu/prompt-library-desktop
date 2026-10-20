@@ -8,7 +8,7 @@ use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 
 pub const MAX_IMAGE_BYTES: usize = 25 * 1024 * 1024;
-const MAX_IMAGE_PIXELS: u64 = 40_000_000;
+pub const MAX_IMAGE_PIXELS: u64 = 40_000_000;
 
 #[derive(Debug)]
 pub struct AttachmentError(String);

@@ -2,12 +2,18 @@ mod attachments;
 mod starter;
 mod storage;
 
-use attachments::{valid_filename, AttachmentStore, MAX_IMAGE_BYTES};
+use attachments::{valid_filename, AttachmentStore, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::fs;
+use std::io::Read;
+use std::path::PathBuf;
 use std::sync::Mutex;
-use storage::{LibraryHealth, LibraryStorage, PortableBackupSummary, RecoveryOutcome};
+use storage::{
+    LibraryHealth, LibraryStorage, PortableBackupSummary, RecoveryOutcome, MAX_IMPORTED_FOLDERS,
+    MAX_IMPORTED_PROMPTS,
+};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Listener, Manager, State, WebviewUrl, WebviewWindowBuilder};
@@ -208,12 +214,57 @@ fn now_iso() -> String {
 
 pub struct AppState {
     pub data: Mutex<AppData>,
+    mutation: Mutex<()>,
     pub storage: LibraryStorage,
     pub attachments: AttachmentStore,
     pub startup_problem: Mutex<Option<String>>,
+    pending_restore: Mutex<Option<PendingRestore>>,
+}
+
+struct PendingRestore {
+    token: String,
+    source: PathBuf,
+    digest: [u8; 32],
+}
+
+fn backup_digest(path: &std::path::Path) -> Result<[u8; 32], String> {
+    const MAX_BACKUP_BYTES: u64 = 512 * 1024 * 1024;
+    let file =
+        fs::File::open(path).map_err(|_| "The selected backup could not be read".to_string())?;
+    if file
+        .metadata()
+        .map_err(|_| "The selected backup could not be read".to_string())?
+        .len()
+        > MAX_BACKUP_BYTES
+    {
+        return Err("The selected backup is too large to restore safely".to_string());
+    }
+    let mut reader = file.take(MAX_BACKUP_BYTES + 1);
+    let mut digest = Sha256::new();
+    let mut bytes_read = 0_u64;
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let count = reader
+            .read(&mut buffer)
+            .map_err(|_| "The selected backup could not be read".to_string())?;
+        if count == 0 {
+            break;
+        }
+        bytes_read += count as u64;
+        digest.update(&buffer[..count]);
+    }
+    if bytes_read > MAX_BACKUP_BYTES {
+        return Err("The selected backup is too large to restore safely".to_string());
+    }
+    Ok(digest.finalize().into())
 }
 
 impl AppState {
+    fn begin_change(&self) -> Result<std::sync::MutexGuard<'_, ()>, String> {
+        self.mutation
+            .lock()
+            .map_err(|_| "The prompt library is temporarily unavailable".to_string())
+    }
     fn ensure_ready(&self) -> Result<(), String> {
         let problem = self
             .startup_problem
@@ -298,10 +349,14 @@ fn get_library_status(state: State<'_, AppState>) -> Result<LibraryStatus, Strin
         .lock()
         .map_err(|_| "The prompt library is temporarily unavailable".to_string())?
         .clone();
+    let automatic_backup_available = problem.is_some()
+        && state
+            .storage
+            .has_recoverable_automatic_backup(state.attachments.directory());
     Ok(LibraryStatus {
         ready: problem.is_none(),
         problem,
-        automatic_backup_available: state.storage.has_recoverable_automatic_backup(),
+        automatic_backup_available,
     })
 }
 
@@ -360,14 +415,11 @@ fn recover_latest_automatic_backup(
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> Result<RecoveryResult, String> {
+    let _change = state.begin_change()?;
     state.ensure_recovery_needed()?;
-    state
-        .storage
-        .preserve_attachments_for_recovery(state.attachments.directory())
-        .map_err(|error| error.to_string())?;
     let outcome = state
         .storage
-        .recover_latest_automatic_backup()
+        .recover_latest_automatic_backup(state.attachments.directory())
         .map_err(|error| error.to_string())?;
     apply_recovery(&state, &app, outcome)
 }
@@ -377,6 +429,7 @@ fn start_fresh_library(
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> Result<RecoveryResult, String> {
+    let _change = state.begin_change()?;
     state.ensure_recovery_needed()?;
     state
         .storage
@@ -402,6 +455,7 @@ pub struct StarterResult {
 /// anything already present by name and never overwrites an edited prompt.
 #[tauri::command]
 fn add_starter_prompts(state: State<'_, AppState>) -> Result<StarterResult, String> {
+    let _change = state.begin_change()?;
     state.ensure_ready()?;
     let added = {
         let mut data = state
@@ -433,6 +487,7 @@ pub struct ResetResult {
 /// is a reset the user can walk back from, not a delete.
 #[tauri::command]
 fn reset_library(state: State<'_, AppState>, app: AppHandle) -> Result<ResetResult, String> {
+    let _change = state.begin_change()?;
     state.ensure_ready()?;
     state
         .storage
@@ -470,12 +525,16 @@ fn get_folders(state: State<'_, AppState>) -> Result<Vec<Folder>, String> {
 
 #[tauri::command]
 fn create_folder(state: State<'_, AppState>, name: String) -> Result<Vec<Folder>, String> {
+    let _change = state.begin_change()?;
     let name = validate_text(name, "Folder name", 100)?;
     {
         let mut data = state
             .data
             .lock()
             .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+        if data.folders.len() >= MAX_IMPORTED_FOLDERS {
+            return Err("Your library has reached its folder limit".to_string());
+        }
         data.folders.push(Folder {
             id: gen_id(),
             name,
@@ -494,6 +553,7 @@ fn rename_folder(
     name: String,
 ) -> Result<Vec<Folder>, String> {
     let name = validate_text(name, "Folder name", 100)?;
+    let _change = state.begin_change()?;
     {
         let mut data = state
             .data
@@ -512,6 +572,7 @@ fn rename_folder(
 
 #[tauri::command]
 fn delete_folder(state: State<'_, AppState>, id: String) -> Result<Vec<Folder>, String> {
+    let _change = state.begin_change()?;
     let removed_attachments = {
         let mut data = state
             .data
@@ -557,13 +618,24 @@ fn create_prompt(
 ) -> Result<Vec<Folder>, String> {
     let name = validate_text(name, "Prompt name", 200)?;
     let text = validate_text(text, "Prompt text", 100_000)?;
+    validate_tags(&tags)?;
     validate_attachment_names(&images)?;
+    let _change = state.begin_change()?;
     let timestamp = now_iso();
     {
         let mut data = state
             .data
             .lock()
             .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+        if data
+            .folders
+            .iter()
+            .map(|folder| folder.prompts.len())
+            .sum::<usize>()
+            >= MAX_IMPORTED_PROMPTS
+        {
+            return Err("Your library has reached its prompt limit".to_string());
+        }
         let folder = data
             .folders
             .iter_mut()
@@ -596,7 +668,9 @@ fn update_prompt(
 ) -> Result<Vec<Folder>, String> {
     let name = validate_text(name, "Prompt name", 200)?;
     let text = validate_text(text, "Prompt text", 100_000)?;
+    validate_tags(&tags)?;
     validate_attachment_names(&images)?;
+    let _change = state.begin_change()?;
     let previous_images = {
         let mut data = state
             .data
@@ -631,6 +705,7 @@ fn delete_prompt(
     folder_id: String,
     prompt_id: String,
 ) -> Result<Vec<Folder>, String> {
+    let _change = state.begin_change()?;
     let removed_images = {
         let mut data = state
             .data
@@ -660,6 +735,7 @@ fn move_prompt(
     to_folder_id: String,
     prompt_id: String,
 ) -> Result<Vec<Folder>, String> {
+    let _change = state.begin_change()?;
     if from_folder_id == to_folder_id {
         return state.folders();
     }
@@ -710,6 +786,13 @@ fn validate_attachment_names(images: &[String]) -> Result<(), String> {
     }
     if images.iter().any(|filename| !valid_filename(filename)) {
         return Err("One of the attachment names is not valid".to_string());
+    }
+    Ok(())
+}
+
+fn validate_tags(tags: &[String]) -> Result<(), String> {
+    if tags.len() > 100 || tags.iter().any(|tag| tag.chars().count() > 500) {
+        return Err("Keep no more than 100 tags of 500 characters each on one prompt".to_string());
     }
     Ok(())
 }
@@ -817,27 +900,114 @@ fn read_clipboard_image(
     use tauri_plugin_clipboard_manager::ClipboardExt;
 
     if let Ok(image) = app.clipboard().read_image() {
-        let rgba_bytes = image.rgba().to_vec();
         let width = image.width();
         let height = image.height();
+        let rgba_bytes = image.rgba();
+        validate_clipboard_rgba(width, height, rgba_bytes.len())?;
 
         // Encode RGBA to PNG
-        let mut png_buf = Vec::new();
+        let mut png_buf = LimitedImageBytes::default();
         {
-            let mut encoder = png::Encoder::new(std::io::Cursor::new(&mut png_buf), width, height);
+            let mut encoder = png::Encoder::new(&mut png_buf, width, height);
             encoder.set_color(png::ColorType::Rgba);
             encoder.set_depth(png::BitDepth::Eight);
-            if let Ok(mut writer) = encoder.write_header() {
-                let _ = writer.write_image_data(&rgba_bytes);
-            }
+            let mut writer = encoder
+                .write_header()
+                .map_err(|_| "The clipboard image could not be encoded".to_string())?;
+            writer
+                .write_image_data(rgba_bytes)
+                .map_err(|_| "The clipboard image could not be encoded".to_string())?;
         }
 
-        if png_buf.is_empty() {
+        if png_buf.bytes.is_empty() {
             return Err("The clipboard image could not be encoded".to_string());
         }
-        image_result_from_bytes(&state.attachments, &png_buf).map(Some)
+        image_result_from_bytes(&state.attachments, &png_buf.bytes).map(Some)
     } else {
         Ok(None)
+    }
+}
+
+fn validate_clipboard_rgba(width: u32, height: u32, byte_len: usize) -> Result<(), String> {
+    let pixels = u64::from(width) * u64::from(height);
+    if pixels == 0 || pixels > MAX_IMAGE_PIXELS {
+        return Err("The clipboard image dimensions are too large".to_string());
+    }
+    let expected_len = usize::try_from(pixels)
+        .ok()
+        .and_then(|pixels| pixels.checked_mul(4))
+        .ok_or_else(|| "The clipboard image dimensions are too large".to_string())?;
+    if byte_len != expected_len {
+        return Err("The clipboard image data is incomplete".to_string());
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct LimitedImageBytes {
+    bytes: Vec<u8>,
+}
+
+impl std::io::Write for LimitedImageBytes {
+    fn write(&mut self, chunk: &[u8]) -> std::io::Result<usize> {
+        if chunk.len() > MAX_IMAGE_BYTES.saturating_sub(self.bytes.len()) {
+            return Err(std::io::Error::other("Image exceeds the 25 MB limit"));
+        }
+        self.bytes.extend_from_slice(chunk);
+        Ok(chunk.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod clipboard_tests {
+    use super::{validate_clipboard_rgba, LimitedImageBytes, MAX_IMAGE_BYTES};
+    use std::io::Write;
+
+    #[test]
+    fn accepts_valid_rgba_dimensions() {
+        assert!(validate_clipboard_rgba(2, 3, 24).is_ok());
+    }
+
+    #[test]
+    fn rejects_oversized_or_incomplete_clipboard_images_before_encoding() {
+        assert!(validate_clipboard_rgba(10_000, 10_000, 400_000_000).is_err());
+        assert!(validate_clipboard_rgba(2, 3, 23).is_err());
+        assert!(validate_clipboard_rgba(0, 3, 0).is_err());
+    }
+
+    #[test]
+    fn encoded_clipboard_image_cannot_grow_past_the_image_limit() {
+        let mut buffer = LimitedImageBytes::default();
+        buffer.bytes.resize(MAX_IMAGE_BYTES - 1, 0);
+        assert!(buffer.write_all(&[1]).is_ok());
+        assert!(buffer.write_all(&[2]).is_err());
+        assert_eq!(buffer.bytes.len(), MAX_IMAGE_BYTES);
+    }
+}
+
+#[cfg(test)]
+mod restore_selection_tests {
+    use super::backup_digest;
+    use std::fs;
+
+    #[test]
+    fn changing_a_previewed_backup_changes_its_digest() {
+        let path = std::env::temp_dir().join(format!(
+            "prompt-library-preview-digest-{}.zip",
+            uuid::Uuid::new_v4()
+        ));
+        fs::write(&path, b"first backup").expect("write first backup");
+        let previewed = backup_digest(&path).expect("hash first backup");
+        fs::write(&path, b"second backup").expect("replace backup");
+        assert_ne!(
+            previewed,
+            backup_digest(&path).expect("hash replaced backup")
+        );
+        fs::remove_file(path).expect("remove test backup");
     }
 }
 
@@ -878,6 +1048,7 @@ fn set_theme(state: State<'_, AppState>, theme: String) -> Result<String, String
     if theme != "dark" && theme != "light" {
         return Err("Choose either the light or dark theme".to_string());
     }
+    let _change = state.begin_change()?;
     state
         .data
         .lock()
@@ -936,7 +1107,22 @@ fn set_shortcut(
     app: AppHandle,
     shortcut: String,
 ) -> Result<(), String> {
-    configure_shortcut(&app, &shortcut)?;
+    let _change = state.begin_change()?;
+    let previous = state
+        .data
+        .lock()
+        .map_err(|_| "The prompt library is temporarily unavailable".to_string())?
+        .shortcut
+        .clone();
+    if shortcut == previous {
+        return Ok(());
+    }
+    if let Err(error) = configure_shortcut(&app, &shortcut) {
+        if let Err(restore_error) = configure_shortcut(&app, &previous) {
+            eprintln!("Could not restore the previous keyboard shortcut: {restore_error}");
+        }
+        return Err(error);
+    }
 
     // Save to data
     state
@@ -944,7 +1130,12 @@ fn set_shortcut(
         .lock()
         .map_err(|_| "The prompt library is temporarily unavailable".to_string())?
         .shortcut = shortcut;
-    state.save()?;
+    if let Err(error) = state.save() {
+        if let Err(restore_error) = configure_shortcut(&app, &previous) {
+            eprintln!("Could not restore the previous keyboard shortcut: {restore_error}");
+        }
+        return Err(error);
+    }
     Ok(())
 }
 
@@ -993,6 +1184,7 @@ fn backup_library(
     let destination = selected
         .into_path()
         .map_err(|error| format!("The selected backup location is not available: {error}"))?;
+    let _change = state.begin_change()?;
     let data = state
         .data
         .lock()
@@ -1005,12 +1197,23 @@ fn backup_library(
         .map_err(|error| error.to_string())
 }
 
+#[derive(Serialize)]
+struct RestorePreview {
+    token: String,
+    summary: PortableBackupSummary,
+}
+
 #[tauri::command]
-fn restore_library(
+fn choose_backup_for_restore(
     state: State<'_, AppState>,
     app: AppHandle,
-) -> Result<Option<PortableBackupSummary>, String> {
+) -> Result<Option<RestorePreview>, String> {
     use tauri_plugin_dialog::DialogExt;
+
+    *state
+        .pending_restore
+        .lock()
+        .map_err(|_| "The backup chooser is temporarily unavailable".to_string())? = None;
 
     let selected = app
         .dialog()
@@ -1023,30 +1226,71 @@ fn restore_library(
     let source = selected
         .into_path()
         .map_err(|error| format!("The selected backup file is not available: {error}"))?;
+    let before_preview = backup_digest(&source)?;
+    let summary = state
+        .storage
+        .preview_portable(&source)
+        .map_err(|error| error.to_string())?;
+    if backup_digest(&source)? != before_preview {
+        return Err(
+            "The selected backup changed while it was being checked. Choose it again.".to_string(),
+        );
+    }
+    let token = uuid::Uuid::new_v4().to_string();
+    *state
+        .pending_restore
+        .lock()
+        .map_err(|_| "The backup chooser is temporarily unavailable".to_string())? =
+        Some(PendingRestore {
+            token: token.clone(),
+            source,
+            digest: before_preview,
+        });
+    Ok(Some(RestorePreview { token, summary }))
+}
+
+#[tauri::command]
+fn restore_library(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    token: String,
+    allow_incomplete: bool,
+) -> Result<PortableBackupSummary, String> {
+    let _change = state.begin_change()?;
+    let pending = state
+        .pending_restore
+        .lock()
+        .map_err(|_| "The backup chooser is temporarily unavailable".to_string())?
+        .take()
+        .ok_or_else(|| "Choose a backup again before restoring".to_string())?;
+    if pending.token != token {
+        return Err("Choose a backup again before restoring".to_string());
+    }
+    if backup_digest(&pending.source)? != pending.digest {
+        return Err(
+            "The selected backup changed after preview. Choose it again before restoring."
+                .to_string(),
+        );
+    }
 
     let recovering_startup = state
         .startup_problem
         .lock()
         .map_err(|_| "The prompt library is temporarily unavailable".to_string())?
         .is_some();
-    if recovering_startup {
-        state
-            .storage
-            .preserve_attachments_for_recovery(state.attachments.directory())
-            .map_err(|error| error.to_string())?;
-        state
-            .storage
-            .preserve_database_for_recovery()
-            .map_err(|error| error.to_string())?;
-    }
-
     let mut current_data = state
         .data
         .lock()
         .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
     let outcome = state
         .storage
-        .restore_portable(&source, &current_data, state.attachments.directory())
+        .restore_portable(
+            &pending.source,
+            &current_data,
+            state.attachments.directory(),
+            recovering_startup,
+            allow_incomplete,
+        )
         .map_err(|error| error.to_string())?;
     *current_data = outcome.data;
 
@@ -1067,7 +1311,7 @@ fn restore_library(
     }
 
     let _ = app.emit("folders-changed", ());
-    Ok(Some(outcome.summary))
+    Ok(outcome.summary)
 }
 
 #[derive(Deserialize)]
@@ -1090,6 +1334,7 @@ fn set_appearance_settings(
     if !settings.background_filename.is_empty() && !valid_filename(&settings.background_filename) {
         return Err("That background attachment name is not valid".to_string());
     }
+    let _change = state.begin_change()?;
     let (settings, previous_backgrounds) = {
         let mut data = state
             .data
@@ -1163,6 +1408,7 @@ fn toggle_favorite(
     folder_id: String,
     prompt_id: String,
 ) -> Result<Vec<Folder>, String> {
+    let _change = state.begin_change()?;
     {
         let mut data = state
             .data
@@ -1199,6 +1445,7 @@ fn set_folder_color(
     {
         return Err("Choose a valid folder colour".to_string());
     }
+    let _change = state.begin_change()?;
     {
         let mut data = state
             .data
@@ -1220,6 +1467,7 @@ fn reorder_folders(
     state: State<'_, AppState>,
     folder_ids: Vec<String>,
 ) -> Result<Vec<Folder>, String> {
+    let _change = state.begin_change()?;
     {
         let mut data = state
             .data
@@ -1301,33 +1549,34 @@ pub fn run() {
                 .expect("Failed to get app data dir");
             fs::create_dir_all(&app_data_dir)?;
 
-            let attachments = AttachmentStore::new(app_data_dir.join("images"))?;
-
             let (storage, data, startup_problem) =
                 match LibraryStorage::load_or_initialize(&app_data_dir) {
-                    Ok((storage, data)) => {
-                        if let Err(error) = attachments.cleanup_orphaned_content_files(&data) {
-                            eprintln!(
-                            "Could not clean up attachments left by an interrupted edit: {error}"
-                        );
-                        }
-                        (storage, data, None)
-                    }
+                    Ok((storage, data)) => (storage, data, None),
                     Err(error) => (
                         LibraryStorage::for_directory(&app_data_dir),
                         AppData::default(),
                         Some(error.to_string()),
                     ),
                 };
+            let attachments = AttachmentStore::new(app_data_dir.join("images"))?;
+            if startup_problem.is_none() {
+                if let Err(error) = attachments.cleanup_orphaned_content_files(&data) {
+                    eprintln!(
+                        "Could not clean up attachments left by an interrupted edit: {error}"
+                    );
+                }
+            }
 
             let shortcut_str = data.shortcut.clone();
             let library_ready = startup_problem.is_none();
 
             app.manage(AppState {
                 data: Mutex::new(data),
+                mutation: Mutex::new(()),
                 storage,
                 attachments,
                 startup_problem: Mutex::new(startup_problem),
+                pending_restore: Mutex::new(None),
             });
 
             if let Some(window) = app.get_webview_window("main") {
@@ -1435,6 +1684,7 @@ pub fn run() {
             set_shortcut,
             set_appearance_settings,
             backup_library,
+            choose_backup_for_restore,
             restore_library,
             add_starter_prompts,
             reset_library,

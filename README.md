@@ -117,9 +117,11 @@ creates a versioned `.promptlibrary.zip` file containing your prompts, folders,
 preferences, and referenced attachments.
 
 Choose **Restore a Backup** to replace the current library from one of these
-files. Before anything is replaced, the app creates a separate safety backup of
-the current library automatically. Backups stay on your device unless you choose
-to copy them elsewhere.
+files. The app shows folder, prompt, and image counts before you confirm, and
+asks for a separate confirmation if the backup is missing images. When replacing
+a healthy library, it first creates and verifies a complete safety backup. During
+startup recovery, it preserves the damaged database and attachments instead.
+Backups stay on your device unless you choose to copy them somewhere else.
 
 ### If the library cannot open
 
@@ -131,6 +133,12 @@ application's `recovery` folder before a recovered database is created. Existing
 attachments are also copied into a timestamped recovery folder before recovery
 changes can replace or clean them.
 
+If a selected backup cannot be restored, the damaged database stays in place
+and the recovery screen remains available. If recovery is interrupted after the
+database has been preserved, the next launch resumes recovery rather than
+opening a new empty library. Automatic snapshots include referenced images;
+older JSON-only snapshots are offered only when their images are still intact.
+
 Settings also includes **Library health → Check Now** for a full database check,
 missing-attachment count, automatic-backup count, and local storage usage.
 
@@ -141,9 +149,19 @@ Releases are produced by GitHub Actions (`.github/workflows/release.yml`). To pu
 1. Bump the version in `package.json`, `src-tauri/Cargo.toml`, and `src-tauri/tauri.conf.json`.
 2. Commit and push the version bump.
 3. Tag and push: `git tag v1.0.1 && git push origin v1.0.1`.
-4. The workflow builds Windows + macOS (universal) installers and opens a **draft** release. Edit it, add notes, and publish.
+4. The workflow audits Rust dependencies, runs checks on macOS and Windows,
+   checks the window layout, builds and smoke checks both installers, then opens
+   a **draft** release only if every gate passes.
+   The draft includes SHA-256 checksums and a CycloneDX dependency inventory.
+   Verify the installers on clean macOS and Windows machines, then edit the notes
+   and publish.
 
 You can also trigger the workflow manually from the Actions tab (`Run workflow` → enter the tag name).
+
+Installers are currently unsigned because the project has no macOS or Windows
+signing credentials. The draft release is not a verified public release; test
+installation and launch on clean machines before publishing it. macOS may show
+Gatekeeper warnings, and Windows may show SmartScreen warnings.
 
 ### Reinstall or update on Windows
 
@@ -153,7 +171,7 @@ You can also trigger the workflow manually from the Actions tab (`Run workflow` 
 4. Open Prompt Library again from the Start menu or:
 
 ```text
-C:\Users\<your-user>\AppData\Local\Prompt Library\prompt-library.exe
+C:\Users\<your-user>\AppData\Local\Prompt Library Desktop\prompt-library.exe
 ```
 
 ---

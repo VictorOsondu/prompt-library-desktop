@@ -1,6 +1,6 @@
 # Project Memory
 
-Last updated: 2026-08-27
+Last updated: 2026-10-20
 
 This is durable project context for future maintainers and coding agents. It
 records decisions that should survive individual work sessions. `ROADMAP.md`
@@ -36,7 +36,9 @@ and JavaScript frontend.
 - Legacy source: `data.json`. It is migrated once when no SQLite database exists
   and is deliberately left in place.
 - Attachments: `images/`, stored under SHA-256 content-derived filenames.
-- Automatic backups: `backups/backup-*.json`, with ten rotating snapshots.
+- Automatic backups: ten rotating complete `backups/backup-*.promptlibrary.zip`
+  snapshots. Older JSON snapshots remain readable only when all referenced
+  images still validate in the live attachment directory.
 - Portable backup: format version 1, normally named
   `Prompt-Library-Backup-YYYY-MM-DD.promptlibrary.zip`; it contains one
   `library.json` envelope plus referenced files under `attachments/`.
@@ -75,16 +77,28 @@ variable resolution currently belongs only to main-window copy actions.
 - Integrity checks cover SQLite integrity and foreign-key relationships.
 - Starting fresh after a startup failure preserves the existing database and
   attachments first.
+- A portable restore from startup recovery validates the archive before moving
+  the damaged database. Restore uses a journal to roll back a crash between
+  database and image replacement. If recovery is interrupted after preservation,
+  the next launch shows recovery instead of initializing a new library or
+  migrating an old `data.json`.
 - Portable restore is staged and fully validated before touching live data. It
-  creates a safety backup of the current library and rolls back attachment moves
-  if replacement fails.
+  creates and verifies a complete safety backup when replacing a healthy
+  library; during startup recovery it preserves the damaged database and
+  attachments. A restore preview shows counts and missing images, and the
+  selected file is bound to the confirmation by its SHA-256 digest. An
+  incomplete archive requires an explicit restore choice.
 - Archive validation rejects traversal paths, unexpected or duplicate entries,
   unreferenced attachments, invalid model relationships, oversized content, and
   unsupported versions.
 - Accepted image types are PNG, JPEG, GIF, WebP, and BMP. Each image is limited
   to 25 MB and 40 million pixels and must decode successfully.
-- One prompt may reference at most 50 images; the file picker accepts at most 20
-  images and 50 MB in one selection.
+- Clipboard images are checked for pixel count and RGBA buffer length before
+  PNG encoding, without cloning the entire buffer first. Encoded PNG output is
+  also capped at the attachment byte limit.
+- One prompt may reference at most 50 images and 100 tags. Imported libraries
+  are limited to 2,000 folders and 20,000 prompts. The file picker accepts at
+  most 20 images and 50 MB in one selection.
 - Canceled edits and deletions clean up only attachment files that are no longer
   referenced anywhere in the library.
 
@@ -143,8 +157,9 @@ variable resolution currently belongs only to main-window copy actions.
 
 As of this update, the normal suite contains:
 
-- 12 Node tests for onboarding, prompt-variable behavior, and HTML escaping.
-- 24 Rust tests covering SQLite initialization/migration, backup/restore,
+- 13 Node tests for onboarding, prompt-variable behavior, HTML escaping, and
+  release checksum generation.
+- 40 Rust tests covering SQLite initialization/migration, backup/restore,
   integrity/recovery, attachment validation/cleanup, rejection of markup in
   restored identifiers and attachment names, and starter-pack merging.
 
@@ -166,10 +181,12 @@ from the 800px minimum up. It needs Playwright, which is deliberately not a
 project dependency; CI installs it for that job alone so the app itself builds
 with no npm dependencies.
 
-CI runs the version/CSS/format/syntax checks and the layout check on Ubuntu, and
-locked Rust plus Node tests and clippy on macOS and Windows. Installer smoke
-tests, accessibility automation, dependency auditing, and signed release
-verification are not implemented yet.
+CI runs the version/CSS/format/syntax checks and the layout check on Ubuntu,
+locked Rust plus Node tests and clippy on macOS and Windows, and a RustSec audit.
+The release workflow gates draft installers on those checks, generates
+checksums and a CycloneDX inventory, and smoke checks installation bundles.
+Full clean-machine launch and accessibility audits, plus signed release
+verification, remain unfinished.
 
 ## Known debt and next decision points
 
@@ -189,12 +206,14 @@ verification are not implemented yet.
   leap-year and month-rollover logic is correct, but it is 60 lines that a date
   crate would replace, and it is UTC-only, so displayed timestamps are not local
   time.
-- Saving rewrites every folder and prompt on each change. That is atomic and
-  correct, but it is O(library) work per save and will not scale to very large
-  libraries.
-- Official distribution still needs signing, notarization, checksums, an SBOM,
-  automatic updates, and clean-machine testing. Unsigned builds trigger Gatekeeper
-  and SmartScreen warnings, which is the most likely source of early bug reports.
+- Saving rewrites every folder and prompt on each change. Mutations are now
+  serialized across windows so overlapping writes cannot lose an edit, but a
+  save and complete automatic archive remain O(library) work. Incremental
+  persistence is still needed for very large libraries.
+- The project currently has no macOS or Windows signing credentials. Official
+  distribution still needs signing, notarization, automatic updates,
+  and clean-machine launch testing. Unsigned builds trigger Gatekeeper and SmartScreen
+  warnings, which is the most likely source of early bug reports.
 
 When one of these changes materially, update this file rather than appending a
 session log. Keep the memory concise, current, and decision-oriented.
