@@ -24,6 +24,12 @@ system looks the way it does.
   `NOTICE` and repository history.
 - Official installers must not be described as signed or production-ready until
   signing, notarization, checksums, and clean-machine installation are verified.
+- Release decision (2026-10-20): the project has no Apple Developer ID or
+  Windows code-signing credentials. Keep generated installers unsigned and
+  any release in draft; do not imply that a draft is a verified public release.
+  Signing, macOS notarization, and signed automatic updates remain pending
+  credentials. Before publishing, verify installation,
+  launch, upgrade, recovery, and uninstall on clean machines on both platforms.
 
 ## Current architecture
 
@@ -210,9 +216,8 @@ verification, remain unfinished.
   serialized across windows so overlapping writes cannot lose an edit, but a
   save and complete automatic archive remain O(library) work. Incremental
   persistence is still needed for very large libraries.
-- The project currently has no macOS or Windows signing credentials. Official
-  distribution still needs signing, notarization, automatic updates,
-  and clean-machine launch testing. Unsigned builds trigger Gatekeeper and SmartScreen
+- Official distribution still needs signing, notarization, automatic updates,
+  and clean-machine testing. Unsigned builds trigger Gatekeeper and SmartScreen
   warnings, which is the most likely source of early bug reports.
 
 When one of these changes materially, update this file rather than appending a

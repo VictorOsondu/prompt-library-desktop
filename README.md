@@ -160,8 +160,9 @@ You can also trigger the workflow manually from the Actions tab (`Run workflow` 
 
 Installers are currently unsigned because the project has no macOS or Windows
 signing credentials. The draft release is not a verified public release; test
-installation and launch on clean machines before publishing it. macOS may show
-Gatekeeper warnings, and Windows may show SmartScreen warnings.
+installation, launch, upgrade, recovery, and uninstall on clean machines on
+both platforms before publishing it. Automatic updates are not configured.
+macOS may show Gatekeeper warnings, and Windows may show SmartScreen warnings.
 
 ### Reinstall or update on Windows
 

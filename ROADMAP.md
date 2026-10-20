@@ -53,6 +53,10 @@ file.
 
 ## Distribution
 
+Current release decision: installers remain unsigned and releases remain drafts
+while signing credentials are unavailable. Complete the clean-machine checks
+below before publishing; signing, notarization, and signed updates remain pending.
+
 - [ ] Add signed automatic updates with stable and beta channels
 - [ ] Sign and notarize official macOS builds
 - [ ] Sign official Windows builds
