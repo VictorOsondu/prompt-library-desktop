@@ -17,6 +17,25 @@
   <img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="License" />
 </p>
 
+<p align="center">
+  <img src="docs/screenshots/library-light.png" width="820" alt="The library window showing the Personal folder with prompt cards, tags, and Fill &amp; Copy buttons" />
+</p>
+
+<table>
+  <tr>
+    <td width="33%"><img src="docs/screenshots/fill-in-fields.png" alt="Dialog asking for the detail that replaces a {{position}} field before the prompt is copied" /></td>
+    <td width="33%"><img src="docs/screenshots/library-dark.png" alt="The same library in the dark theme" /></td>
+    <td width="33%"><img src="docs/screenshots/backup-and-restore.png" alt="Settings showing Back Up Library, Restore a Backup, and the library health check" /></td>
+  </tr>
+  <tr>
+    <td align="center">Fill in the blanks, then copy</td>
+    <td align="center">Dark theme</td>
+    <td align="center">Backup, restore, and health check</td>
+  </tr>
+</table>
+
+<p align="center"><sub>Screenshots show the optional starter pack.</sub></p>
+
 > **Installers are not signed by a verified publisher yet.** macOS reports the app as unidentified
 > (right-click → Open to bypass) and Windows SmartScreen warns on first run
 > (More info → Run anyway). Signing certificates are on the roadmap. If you would
