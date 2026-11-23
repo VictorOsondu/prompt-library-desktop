@@ -445,3 +445,8 @@ claim is made. These developer tools do not add network activity to the app.
 Installers include the project license and attribution under their license
 resources. A complete third-party notice/SBOM review remains a distribution gate;
 including these files does not certify that inventory as complete.
+
+## Support
+
+Prompt Library Desktop is free. If it saves you time, you can
+[buy me a coffee](https://victor.osondu.co.uk/products/buy-me-coffee).
