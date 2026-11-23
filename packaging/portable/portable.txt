@@ -1,0 +1,5 @@
+This file tells Prompt Library Desktop to keep your library in the "data"
+folder next to the program instead of in your Windows user profile.
+
+Keep this file beside prompt-library.exe. If you delete it, the program will
+use the standard per-user location and will not see the library in "data".

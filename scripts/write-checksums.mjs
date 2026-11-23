@@ -4,6 +4,8 @@ import { createReadStream, existsSync, readdirSync, writeFileSync } from 'node:f
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+const INSTALLER_SUFFIX = { macos: '.dmg', windows: '-setup.exe', 'windows-portable': '-portable.zip' };
+
 export function installerDirectories(platform, targetRoot) {
     if (platform === 'macos') {
         return [
@@ -14,19 +16,21 @@ export function installerDirectories(platform, targetRoot) {
     if (platform === 'windows') {
         return [join(targetRoot, 'release', 'bundle', 'nsis')];
     }
-    throw new Error('Choose macos or windows for the checksum manifest.');
+    if (platform === 'windows-portable') {
+        return [join(targetRoot, 'release', 'bundle', 'portable')];
+    }
+    throw new Error('Choose macos, windows or windows-portable for the checksum manifest.');
 }
 
 export async function writeChecksums(platform, targetRoot, outputPath) {
     const installers = installerDirectories(platform, targetRoot)
         .filter(directory => existsSync(directory))
         .flatMap(directory => readdirSync(directory, { withFileTypes: true })
-            .filter(entry => entry.isFile() &&
-                (platform === 'macos' ? entry.name.endsWith('.dmg') : entry.name.endsWith('-setup.exe')))
+            .filter(entry => entry.isFile() && entry.name.endsWith(INSTALLER_SUFFIX[platform]))
             .map(entry => join(directory, entry.name)))
         .sort();
     if (installers.length !== 1) {
-        throw new Error(`Expected one ${platform} installer; found ${installers.length}.`);
+        throw new Error(`Expected one ${platform} release file; found ${installers.length}.`);
     }
 
     const installer = installers[0];
