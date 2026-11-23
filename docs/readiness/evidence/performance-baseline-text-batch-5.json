@@ -1,0 +1,184 @@
+{
+  "architecture": "aarch64",
+  "cases": [
+    {
+      "database_write": {
+        "median_ms": 30.378208,
+        "p95_ms": 49.705666,
+        "sample_count": 5,
+        "samples_ms": [
+          49.705666,
+          29.631749999999997,
+          31.560083000000002,
+          29.809041,
+          30.378208
+        ]
+      },
+      "folders": 20,
+      "initial_save_ms": 43.504792,
+      "library_json_bytes": 5190752,
+      "name": "typical_text",
+      "prompts": 1000,
+      "retained_fixture_bytes": 5546377,
+      "save_including_snapshot": {
+        "median_ms": 46.3425,
+        "p95_ms": 50.58025,
+        "sample_count": 5,
+        "samples_ms": [
+          47.99704199999999,
+          50.58025,
+          46.3425,
+          41.031125,
+          41.386874999999996
+        ]
+      },
+      "warm_load_and_equality_check": {
+        "median_ms": 14.1835,
+        "p95_ms": 16.33225,
+        "sample_count": 5,
+        "samples_ms": [
+          15.775082999999999,
+          14.147292,
+          16.33225,
+          14.03375,
+          14.1835
+        ]
+      }
+    },
+    {
+      "database_write": {
+        "median_ms": 288.146,
+        "p95_ms": 298.726667,
+        "sample_count": 5,
+        "samples_ms": [
+          293.21258300000005,
+          288.146,
+          279.462875,
+          275.265375,
+          298.726667
+        ]
+      },
+      "folders": 20,
+      "initial_save_ms": 222.903291,
+      "library_json_bytes": 7709252,
+      "name": "maximum_prompts",
+      "prompts": 20000,
+      "retained_fixture_bytes": 9694036,
+      "save_including_snapshot": {
+        "median_ms": 336.430667,
+        "p95_ms": 357.11004099999997,
+        "sample_count": 5,
+        "samples_ms": [
+          336.430667,
+          316.41475,
+          329.988791,
+          339.27625,
+          357.11004099999997
+        ]
+      },
+      "warm_load_and_equality_check": {
+        "median_ms": 57.160125,
+        "p95_ms": 68.049291,
+        "sample_count": 5,
+        "samples_ms": [
+          57.160125,
+          64.050667,
+          56.000625,
+          55.860291,
+          68.049291
+        ]
+      }
+    },
+    {
+      "database_write": {
+        "median_ms": 187.41912499999998,
+        "p95_ms": 197.78841699999998,
+        "sample_count": 5,
+        "samples_ms": [
+          197.78841699999998,
+          186.14837500000002,
+          187.41912499999998,
+          187.634375,
+          187.14000000000001
+        ]
+      },
+      "folders": 2000,
+      "initial_save_ms": 30.681667,
+      "library_json_bytes": 894832,
+      "name": "maximum_folders",
+      "prompts": 2000,
+      "retained_fixture_bytes": 1215299,
+      "save_including_snapshot": {
+        "median_ms": 197.716917,
+        "p95_ms": 201.198042,
+        "sample_count": 5,
+        "samples_ms": [
+          195.773,
+          194.569083,
+          201.198042,
+          198.604958,
+          197.716917
+        ]
+      },
+      "warm_load_and_equality_check": {
+        "median_ms": 5.657917,
+        "p95_ms": 6.262833,
+        "sample_count": 5,
+        "samples_ms": [
+          5.772917,
+          5.650833,
+          6.262833,
+          5.657917,
+          5.580125
+        ]
+      }
+    },
+    {
+      "folders": 2000,
+      "name": "foreign_key_access_path",
+      "prompts": 20000,
+      "results": [
+        {
+          "cascade_delete_rollback": {
+            "median_ms": 3391.2562089999997,
+            "p95_ms": 3639.4254579999997,
+            "sample_count": 5,
+            "samples_ms": [
+              3183.920416,
+              3363.492834,
+              3391.2562089999997,
+              3433.463,
+              3639.4254579999997
+            ]
+          },
+          "indexed": false,
+          "query_plan": [
+            "SCAN prompts"
+          ]
+        },
+        {
+          "cascade_delete_rollback": {
+            "median_ms": 100.21375,
+            "p95_ms": 133.62883300000001,
+            "sample_count": 5,
+            "samples_ms": [
+              100.21375,
+              98.840334,
+              100.04816699999999,
+              117.641209,
+              133.62883300000001
+            ]
+          },
+          "indexed": true,
+          "query_plan": [
+            "SEARCH prompts USING INDEX perf_prompts_folder_id (folder_id=?)"
+          ]
+        }
+      ]
+    }
+  ],
+  "image_mode_mb": 0,
+  "limitations": "Warm filesystem cache; storage calls only. No native startup/IPC, renderer, memory, or clean-machine claim. Small samples are preliminary measurements.",
+  "profile": "release",
+  "schema_version": 1
+}

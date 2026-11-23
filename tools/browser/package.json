@@ -1,0 +1,10 @@
+{
+  "name": "prompt-library-browser-checks",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Pinned browser tooling for repository checks; excluded from the desktop bundle",
+  "license": "MIT",
+  "devDependencies": {
+    "playwright": "1.62.1"
+  }
+}

@@ -30,6 +30,8 @@ async function invoke(cmd, args) {
                 console.error(`Command failed (${cmd}):`, error);
                 window.dispatchEvent(new CustomEvent('app-error', { detail: message }));
                 throw error;
+            } finally {
+                if (/^(set_|add_|create_|update_|rename_|delete_|move_|reorder_|toggle_|restore_|recover_|reset_|start_fresh_library|discard_|retry_attachment_cleanup)/.test(cmd)) scheduleRuntimeRefresh();
             }
         }
         await new Promise(resolve => setTimeout(resolve, 100));
@@ -41,6 +43,7 @@ async function invoke(cmd, args) {
 // Helper to convert a local file path to a URL the webview can load
 function filePathToUrl(filePath) {
     if (!filePath) return '';
+    if (filePath.startsWith('data:image/')) return filePath;
     // Tauri v2: use convertFileSrc if available, otherwise use asset:// protocol
     if (window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.convertFileSrc) {
         return window.__TAURI__.core.convertFileSrc(filePath);
@@ -162,6 +165,8 @@ const backupLibraryBtn = $('#backupLibraryBtn');
 const restoreLibraryBtn = $('#restoreLibraryBtn');
 const libraryBackupStatus = $('#libraryBackupStatus');
 const libraryHealthStatus = $('#libraryHealthStatus');
+let libraryHealthInProgress = false;
+let runtimeLibraryReady = false;
 const checkLibraryHealthBtn = $('#checkLibraryHealthBtn');
 const recoveryOverlay = $('#recoveryOverlay');
 const recoveryDetail = $('#recoveryDetail');
@@ -193,24 +198,53 @@ function formatDate(iso) {
     return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
+let toastHideTimer;
 function showToast(message = 'Copied to clipboard!') {
+    clearTimeout(toastHideTimer);
     toastMessage.textContent = message;
     toast.classList.add('visible');
-    setTimeout(() => toast.classList.remove('visible'), 2200);
+    toastHideTimer = setTimeout(() => toast.classList.remove('visible'), 2200);
+}
+
+const frozenControlGroups = new WeakMap();
+function setControlsBusy(container, busy) {
+    const dialog = container.matches('[role="dialog"]') ? container : container.querySelector('[role="dialog"]') || container;
+    if (busy) {
+        if (frozenControlGroups.has(container)) return;
+        const controls = [...container.querySelectorAll('input, textarea, select, button')];
+        frozenControlGroups.set(container, { controls: controls.map(control => [control, control.disabled]), focus: document.activeElement });
+        controls.forEach(control => { control.disabled = true; });
+        dialog.setAttribute('aria-busy', 'true');
+        dialog.tabIndex = -1;
+        dialog.focus({ preventScroll: true });
+    } else {
+        const previous = frozenControlGroups.get(container);
+        if (!previous) return;
+        previous.controls.forEach(([control, disabled]) => { control.disabled = disabled; });
+        frozenControlGroups.delete(container);
+        dialog.removeAttribute('aria-busy');
+        if (container.classList.contains('active') && document.activeElement === dialog && previous.focus instanceof HTMLElement && previous.focus.isConnected) previous.focus.focus();
+    }
 }
 
 function trapFocusWithin(container, event) {
     const focusable = [...container.querySelectorAll(
-        'button:not([disabled]):not([hidden]), input:not([disabled]):not([hidden]), textarea:not([disabled]):not([hidden]), [tabindex]:not([tabindex="-1"])'
+        'button:not([disabled]):not([hidden]), input:not([disabled]):not([hidden]), select:not([disabled]), textarea:not([disabled]):not([hidden]), summary, a[href], [tabindex]:not([tabindex="-1"])'
     )].filter(element => element.offsetParent !== null);
-    if (!focusable.length) return;
+    if (!focusable.length) {
+        event.preventDefault();
+        const dialog = container.querySelector('[role="dialog"]') || container;
+        dialog.tabIndex = -1;
+        dialog.focus({ preventScroll: true });
+        return;
+    }
 
     const first = focusable[0];
     const last = focusable[focusable.length - 1];
-    if (event.shiftKey && document.activeElement === first) {
+    if (event.shiftKey && (document.activeElement === first || !focusable.includes(document.activeElement))) {
         event.preventDefault();
         last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
+    } else if (!event.shiftKey && (document.activeElement === last || !focusable.includes(document.activeElement))) {
         event.preventDefault();
         first.focus();
     }
@@ -278,7 +312,7 @@ function showVariableDialog(prompt, variables, returnFocus) {
     variableOverlay.removeAttribute('inert');
     variableOverlay.setAttribute('aria-hidden', 'false');
     variableOverlay.classList.add('active');
-    setTimeout(() => variableFields.querySelector('.variable-input')?.focus(), 80);
+    variableFields.querySelector('.variable-input')?.focus();
     return new Promise(resolve => {
         variableDialogResolve = resolve;
     });
@@ -335,8 +369,22 @@ function renderEmptyState(folderPromptCount, query) {
     if (starterButton) starterButton.hidden = !model.showStarter;
 }
 
-window.addEventListener('app-error', (event) => {
+let recoveryCheckInProgress = false;
+window.addEventListener('app-error', async (event) => {
     showToast(event.detail || 'Something went wrong. Please try again.');
+    const api = window.__TAURI__?.core;
+    if (!api || recoveryCheckInProgress) return;
+    recoveryCheckInProgress = true;
+    try {
+        // Use the raw API here: a failed status check must not recursively emit
+        // app-error. A failed rollback needs a visible recovery route immediately.
+        const status = await api.invoke('get_library_status');
+        if (status && !status.ready) showRecovery(status);
+    } catch {
+        // Retain the original actionable error when status is unavailable.
+    } finally {
+        recoveryCheckInProgress = false;
+    }
 });
 
 // Roughly half the calls into the backend are not individually guarded, and a
@@ -426,8 +474,11 @@ function updateBackgroundPreview(previewEl, statusEl, clearBtn, imageUrl, hasIma
     clearBtn.disabled = !hasImage;
 }
 
+let workspacePreviewGeneration = 0;
 async function previewWorkspaceBackground(backgroundFilename) {
+    const generation = ++workspacePreviewGeneration;
     const backgroundUrl = await resolveStoredImageUrl(backgroundFilename);
+    if (generation !== workspacePreviewGeneration) return;
 
     applyWorkspaceBackground(backgroundUrl);
     document.body.classList.toggle('has-workspace-image', !!backgroundFilename);
@@ -658,14 +709,68 @@ sidebarCollapseBtn.addEventListener('click', () => setSidebarCollapsed(true));
 sidebarExpandBtn.addEventListener('click', () => setSidebarCollapsed(false));
 
 // ─── Lightbox ──────────────────────────────────────────────────
-function openLightbox(src) {
-    lightboxImg.src = src;
+let lightboxGeneration = 0;
+let lightboxReturnFocus = null;
+async function openOriginalImage(filename, trigger) {
+    const generation = ++lightboxGeneration;
+    lightboxReturnFocus = trigger || document.activeElement;
+    lightboxImg.removeAttribute('src');
     lightboxOverlay.classList.add('active');
+    lightboxOverlay.setAttribute('aria-busy', 'true');
+    lightboxClose.focus();
+    try {
+        const path = await invoke('get_image_path', { filename });
+        if (generation === lightboxGeneration && lightboxOverlay.classList.contains('active')) lightboxImg.src = filePathToUrl(path);
+    } catch {
+        if (generation === lightboxGeneration) { closeLightbox(); showToast('This image could not be opened. Your saved prompt is unchanged.'); }
+    } finally {
+        if (generation === lightboxGeneration) lightboxOverlay.removeAttribute('aria-busy');
+    }
 }
 
 function closeLightbox() {
+    lightboxGeneration++;
     lightboxOverlay.classList.remove('active');
-    setTimeout(() => { lightboxImg.src = ''; }, 300);
+    lightboxOverlay.removeAttribute('aria-busy');
+    lightboxImg.removeAttribute('src');
+    if (lightboxReturnFocus?.isConnected) lightboxReturnFocus.focus();
+    lightboxReturnFocus = null;
+}
+
+const previewQueue = window.PromptLibraryMedia.createQueue();
+const previewSessions = new WeakMap();
+function releaseImagePreviews(container) {
+    const session = previewSessions.get(container);
+    if (session) { session.live = false; session.observer.disconnect(); previewSessions.delete(container); }
+}
+function bindImagePreviews(container, descriptors) {
+    releaseImagePreviews(container);
+    const session = { live: true, observer: null };
+    const states = new WeakMap();
+    session.observer = new IntersectionObserver(entries => {
+        for (const entry of entries) {
+            const image = entry.target;
+            const state = states.get(image);
+            state.version++;
+            image.removeAttribute('src');
+            if (!entry.isIntersecting || !session.live) continue;
+            const version = state.version;
+            const current = () => session.live && state.version === version && image.isConnected;
+            previewQueue.run(() => window.__TAURI__.core.invoke('get_image_preview', { filename: state.source }), current)
+                .then(url => {
+                    if (current() && typeof url === 'string' && url.startsWith('data:image/png;base64,')) image.src = url;
+                }).catch(() => {
+                    if (current()) { image.alt = 'Preview unavailable'; image.title = 'Open image to try viewing the original.'; }
+                });
+        }
+    }, { rootMargin: '100px' });
+    previewSessions.set(container, session);
+    descriptors.forEach(({ image, source, button }) => {
+        states.set(image, { source, version: 0 });
+        image.decoding = 'async';
+        button.addEventListener('click', event => { event.stopPropagation(); openOriginalImage(source, button); });
+        session.observer.observe(image);
+    });
 }
 
 lightboxClose.addEventListener('click', closeLightbox);
@@ -761,6 +866,7 @@ function renderFolders() {
 }
 
 function renderPrompts() {
+    releaseImagePreviews(promptGrid);
     const folder = folders.find(f => f.id === activeFolderId);
     if (!folder) return;
 
@@ -808,9 +914,9 @@ function renderPrompts() {
         }
 
         const imagesHtml = (p.images && p.images.length > 0)
-            ? `<div class="card-images">${p.images.map((img, idx) => {
-                return `<img class="card-image-thumb" src="" data-filename="${escapeHtml(img)}" data-prompt-id="${escapeHtml(p.id)}" data-img-idx="${idx}" alt="Image ${idx + 1}">`;
-            }).join('')}</div>`
+            ? `<div class="card-images">${p.images.slice(0, 3).map((img, idx) => {
+                return `<button class="image-preview-open card-image-open" type="button" data-prompt-id="${escapeHtml(p.id)}" data-img-idx="${idx}" aria-label="Open image ${idx + 1}"><img class="card-image-thumb" alt="Image ${idx + 1}"></button>`;
+            }).join('')}${p.images.length > 3 ? `<button class="card-images-more" type="button" data-id="${escapeHtml(p.id)}">+${p.images.length - 3} images</button>` : ''}</div>`
             : '';
 
         const dateHtml = p.updated_at || p.created_at
@@ -922,7 +1028,10 @@ function renderPrompts() {
             e.stopPropagation();
             const promptId = btn.dataset.id;
             const prompt = findPrompt(promptId);
-            const name = prompt ? prompt.name : 'this prompt';
+            if (!prompt) return;
+            const folderId = activeFolderId;
+            const expectedPrompt = window.PromptLibraryDrafts.promptSnapshot(prompt);
+            const name = prompt.name;
 
             const confirmed = await showConfirm(
                 `Delete "${name}"?`,
@@ -937,9 +1046,14 @@ function renderPrompts() {
                 await new Promise(r => setTimeout(r, 320));
             }
 
-            folders = await invoke('delete_prompt', { folderId: activeFolderId, promptId });
-            renderFolders();
-            renderPrompts();
+            try {
+                folders = await invoke('delete_prompt', { folderId, promptId, expectedPrompt });
+                renderFolders(); renderPrompts();
+            } catch (error) {
+                card?.classList.remove('card-removing');
+                await refreshCommittedFolders().catch(() => undefined);
+                throw error;
+            }
         });
     });
 
@@ -947,7 +1061,7 @@ function renderPrompts() {
     promptGrid.querySelectorAll('.prompt-card').forEach(card => {
         card.addEventListener('dblclick', (e) => {
             // Don't trigger if clicking buttons or images
-            if (e.target.closest('.card-btn, .card-copy-main, .card-image-thumb, .star-btn')) return;
+            if (e.target.closest('.card-btn, .card-copy-main, .card-image-open, .card-images-more, .star-btn')) return;
             openPromptModal(card.dataset.id);
         });
 
@@ -961,22 +1075,21 @@ function renderPrompts() {
         card.addEventListener('dragend', () => card.classList.remove('dragging'));
     });
 
-    // Load images from filenames and setup lightbox
-    promptGrid.querySelectorAll('.card-image-thumb').forEach(async (img) => {
-        const filename = img.dataset.filename;
-        if (filename) {
-            if (filename.startsWith('data:')) {
-                img.src = filename;
-            } else {
-                const path = await invoke('get_image_path', { filename });
-                if (path) img.src = filePathToUrl(path);
-            }
-        }
-        img.addEventListener('click', (e) => {
-            e.stopPropagation();
-            openLightbox(img.src);
-        });
+    bindImagePreviews(promptGrid, [...promptGrid.querySelectorAll('.card-image-open')].map(button => ({
+        image: button.querySelector('img'), button,
+        source: findPrompt(button.dataset.promptId)?.images[Number(button.dataset.imgIdx)],
+    })));
+    promptGrid.querySelectorAll('.card-images-more').forEach(button => {
+        button.addEventListener('click', event => { event.stopPropagation(); openPromptModal(button.dataset.id); });
     });
+}
+
+async function refreshCommittedFolders() {
+    const latest = await invoke('get_folders');
+    if (!Array.isArray(latest)) return;
+    folders = latest;
+    if (!folders.some(folder => folder.id === activeFolderId)) activeFolderId = folders[0]?.id || null;
+    renderFolders(); renderPrompts();
 }
 
 function findPrompt(promptId) {
@@ -1038,20 +1151,19 @@ function showPromptFormError(message, field) {
 }
 
 function renderImagePreviews() {
+    releaseImagePreviews(imagePreviewList);
     imagePreviewList.innerHTML = modalImages.map((img, idx) => {
-        const src = img._previewUrl || '';
         return `
     <div class="image-preview-item" data-idx="${idx}">
-      <img src="${src}" alt="Preview ${idx + 1}">
+      <button class="image-preview-open" type="button" aria-label="Open image ${idx + 1}"><img alt="Preview ${idx + 1}"></button>
       <button class="image-preview-remove" data-idx="${idx}" type="button" aria-label="Remove image ${idx + 1}">×</button>
     </div>
   `;
     }).join('');
 
-    // Click to preview
-    imagePreviewList.querySelectorAll('.image-preview-item img').forEach(imgEl => {
-        imgEl.addEventListener('click', () => openLightbox(imgEl.src));
-    });
+    bindImagePreviews(imagePreviewList, [...imagePreviewList.querySelectorAll('.image-preview-item')].map((item, index) => ({
+        image: item.querySelector('img'), button: item.querySelector('.image-preview-open'), source: modalImages[index].filename,
+    })));
 
     // Remove buttons
     imagePreviewList.querySelectorAll('.image-preview-remove').forEach(btn => {
@@ -1083,23 +1195,80 @@ async function discardPendingAttachments(filenames) {
     }
 }
 
-async function addImageFromDataUrl(dataUrl) {
+let imageImportQueue = Promise.resolve();
+const editorImageWork = new Map();
+function queueImageImport(operation) {
+    const task = imageImportQueue.catch(() => undefined).then(operation);
+    imageImportQueue = task.catch(() => undefined);
+    return task;
+}
+async function withEditorImageWork(generation, operation) {
+    const work = editorImageWork.get(generation) || { count: 0, label: modalSaveBtn.textContent };
+    editorImageWork.set(generation, work);
+    work.count++;
+    if (generation === modalEditorGeneration) { modalSaveBtn.disabled = true; modalSaveBtn.textContent = 'Loading images...'; }
+    try { return await operation(); }
+    finally {
+        work.count--;
+        if (!work.count) {
+            editorImageWork.delete(generation);
+            if (generation === modalEditorGeneration && !modalSaveInProgress) { modalSaveBtn.disabled = false; modalSaveBtn.textContent = work.label; }
+        }
+    }
+}
+async function discardStaleImageResults(filenames) {
+    // Other accepted drafts may already own the same content-addressed file.
+    const unused = filenames.filter(name => !pendingModalAttachments.has(name) && !pendingSettingsAttachments.has(name));
+    await discardPendingAttachments(unused);
+}
+
+function editorAcceptsImages(generation) {
+    return generation === modalEditorGeneration && !modalSaveInProgress && modalMode === 'prompt' && modalOverlay.classList.contains('active');
+}
+
+const MAX_PROMPT_IMAGES = 50;
+function editorHasImageRoom(generation, count = 1) {
+    if (!editorAcceptsImages(generation)) return false;
+    const remaining = MAX_PROMPT_IMAGES - modalImages.length;
+    if (count > remaining) {
+        showToast(remaining > 0 ? `You can add ${remaining} more image${remaining === 1 ? '' : 's'} to this prompt. Choose fewer images.` : 'This prompt already has 50 images. Remove one before adding another.');
+        return false;
+    }
+    return true;
+}
+
+async function addImageFromDataUrl(dataUrl, generation = modalEditorGeneration) {
+    return withEditorImageWork(generation, () => queueImageImport(async () => {
+    if (!editorHasImageRoom(generation)) return false;
     await attachmentCleanupQueue.catch(() => undefined);
     const result = await invoke('save_image', { dataUrl });
     if (result && result.filename) {
+        if (!editorAcceptsImages(generation)) { await discardStaleImageResults([result.filename]); return false; }
         pendingModalAttachments.add(result.filename);
-        modalImages.push({ filename: result.filename, _previewUrl: result.data_url || dataUrl });
+        modalImages.push({ filename: result.filename });
         setPromptOptionsExpanded(true);
         renderImagePreviews();
+        return true;
     }
+
+    }));
 }
 
 // ─── Modal ─────────────────────────────────────────────────────
+let modalEditorGeneration = 0;
+let editorFolderId = null;
+let editorPromptSnapshot = null;
+let renameOriginalName = '';
 let modalMode = 'prompt'; // 'prompt' | 'folder' | 'rename'
 
 async function openPromptModal(promptId = null) {
+    if (modalSaveInProgress) return;
+    const generation = ++modalEditorGeneration;
+    modalSaveBtn.disabled = false;
     modalReturnFocus = document.activeElement;
     modalMode = 'prompt';
+    editorFolderId = activeFolderId;
+    editorPromptSnapshot = window.PromptLibraryDrafts.promptSnapshot(promptId ? findPrompt(promptId) : null);
     editingPromptId = promptId;
     pendingModalAttachments.clear();
     promptForm.style.display = 'flex';
@@ -1119,18 +1288,7 @@ async function openPromptModal(promptId = null) {
             promptName.value = prompt.name;
             promptText.value = prompt.text;
             promptTags.value = (prompt.tags || []).join(', ');
-            // Load images: each is a filename string, resolve for preview
-            modalImages = [];
-            for (const img of (prompt.images || [])) {
-                const filename = typeof img === 'string' ? img : img.filename;
-                if (filename && filename.startsWith('data:')) {
-                    modalImages.push({ filename, _previewUrl: filename });
-                } else if (filename) {
-                    const path = await invoke('get_image_path', { filename });
-                    const previewUrl = path ? filePathToUrl(path) : '';
-                    modalImages.push({ filename, _previewUrl: previewUrl });
-                }
-            }
+            modalImages = (prompt.images || []).map(img => ({ filename: typeof img === 'string' ? img : img.filename }));
         }
     } else {
         promptName.value = '';
@@ -1139,16 +1297,22 @@ async function openPromptModal(promptId = null) {
         modalImages = [];
     }
 
+    if (generation !== modalEditorGeneration) return;
     setPromptOptionsExpanded(promptTags.value.trim().length > 0 || modalImages.length > 0);
     renderImagePreviews();
     updateCharCounter();
     modalOverlay.classList.add('active');
-    setTimeout(() => promptName.focus(), 100);
+    promptName.focus();
 }
 
 function openFolderModal(rename = false, currentName = '') {
+    if (modalSaveInProgress) return;
+    modalEditorGeneration++;
+    modalSaveBtn.disabled = false;
     modalReturnFocus = document.activeElement;
     modalMode = rename ? 'rename' : 'folder';
+    editorFolderId = contextFolderId;
+    renameOriginalName = currentName;
     promptForm.style.display = 'none';
     folderForm.style.display = 'flex';
     modalTitle.textContent = rename ? 'Rename Folder' : 'New Folder';
@@ -1157,23 +1321,44 @@ function openFolderModal(rename = false, currentName = '') {
     const folderNameInput = $('#folderName');
     folderNameInput.value = currentName;
     modalOverlay.classList.add('active');
-    setTimeout(() => folderNameInput.focus(), 100);
+    folderNameInput.focus();
 }
 
-async function closeModal() {
+let modalSaveInProgress = false;
+async function closeModal({ afterSave = false } = {}) {
+    if (modalSaveInProgress && !afterSave) return;
+    modalEditorGeneration++;
+    releaseImagePreviews(imagePreviewList);
+    imagePreviewList.replaceChildren();
     modalOverlay.classList.remove('active');
     editingPromptId = null;
+    editorPromptSnapshot = null;
+    editorFolderId = null;
     modalImages = [];
     const pending = [...pendingModalAttachments];
     pendingModalAttachments.clear();
     await discardPendingAttachments(pending);
-    if (modalReturnFocus instanceof HTMLElement && document.contains(modalReturnFocus)) {
+    if (modalReturnFocus instanceof HTMLElement && document.contains(modalReturnFocus) && modalReturnFocus.offsetParent !== null) {
         modalReturnFocus.focus();
-    }
+    } else { $('#addPromptBtn').focus(); }
     modalReturnFocus = null;
 }
 
 async function saveModal() {
+    if (modalSaveInProgress) return;
+    if (editorImageWork.get(modalEditorGeneration)?.count) { showToast('Wait for the images to finish loading before saving.'); return; }
+    modalSaveInProgress = true;
+    try {
+        await saveModalContents();
+    } finally {
+        setControlsBusy(modalOverlay, false);
+        const invalid = modalOverlay.querySelector('[aria-invalid="true"]');
+        if (invalid && modalOverlay.classList.contains('active') && modalOverlay.contains(document.activeElement)) invalid.focus();
+        modalSaveInProgress = false;
+    }
+}
+
+async function saveModalContents() {
     let successMessage = '';
     if (modalMode === 'prompt') {
         const name = promptName.value.trim();
@@ -1194,35 +1379,37 @@ async function saveModal() {
         const imageFilenames = modalImages.map(img => typeof img === 'string' ? img : (img.filename || img));
         const wasFirstPrompt = !editingPromptId && totalPromptCount() === 0;
         const idleLabel = modalSaveBtn.textContent;
-        modalSaveBtn.disabled = true;
+        setControlsBusy(modalOverlay, true);
         modalSaveBtn.textContent = 'Saving...';
         try {
             if (editingPromptId) {
-                folders = await invoke('update_prompt', { folderId: activeFolderId, promptId: editingPromptId, name, text, tags, images: imageFilenames });
+                folders = await invoke('update_prompt', { folderId: editorFolderId, promptId: editingPromptId, changes: { expectedPrompt: editorPromptSnapshot, name, text, tags, images: imageFilenames } });
                 successMessage = 'Prompt updated';
             } else {
-                folders = await invoke('create_prompt', { folderId: activeFolderId, name, text, tags, images: imageFilenames });
+                folders = await invoke('create_prompt', { folderId: editorFolderId, name, text, tags, images: imageFilenames });
                 successMessage = wasFirstPrompt ? 'Your first prompt is ready' : 'Prompt created';
             }
         } catch (error) {
+            await refreshCommittedFolders().catch(() => undefined);
             showPromptFormError(String(error).replace(/^Error:\s*/, ''), promptText);
             return;
         } finally {
-            modalSaveBtn.disabled = false;
             modalSaveBtn.textContent = idleLabel;
         }
     } else if (modalMode === 'folder') {
         const name = $('#folderName').value.trim();
         if (!name) return;
+        setControlsBusy(modalOverlay, true);
         folders = await invoke('create_folder', { name });
         activeFolderId = folders[folders.length - 1].id;
     } else if (modalMode === 'rename') {
         const name = $('#folderName').value.trim();
         if (!name) return;
-        folders = await invoke('rename_folder', { id: contextFolderId, name });
+        setControlsBusy(modalOverlay, true);
+        folders = await invoke('rename_folder', { id: editorFolderId, name, expectedName: renameOriginalName });
     }
 
-    await closeModal();
+    await closeModal({ afterSave: true });
     renderFolders();
     renderPrompts();
     if (successMessage) showToast(successMessage);
@@ -1230,18 +1417,24 @@ async function saveModal() {
 
 // ─── Image Upload Button ───────────────────────────────────────
 imageUploadBtn.addEventListener('click', async () => {
+    const generation = modalEditorGeneration;
+    if (!editorHasImageRoom(generation)) return;
+    return withEditorImageWork(generation, () => queueImageImport(async () => {
+    if (!editorHasImageRoom(generation)) return;
     await attachmentCleanupQueue.catch(() => undefined);
     const result = await invoke('select_images');
     if (result && Array.isArray(result)) {
+        if (!editorHasImageRoom(generation, result.length)) { await discardStaleImageResults(result.map(image => image.filename)); return; }
         for (const img of result) {
             if (img && img.filename) {
                 pendingModalAttachments.add(img.filename);
-                modalImages.push({ filename: img.filename, _previewUrl: img.data_url || '' });
+                modalImages.push({ filename: img.filename });
             }
         }
         if (result.length) setPromptOptionsExpanded(true);
         renderImagePreviews();
     }
+    }));
 });
 
 // ─── Drag & Drop on upload zone ────────────────────────────────
@@ -1257,18 +1450,28 @@ imageUploadZone.addEventListener('dragleave', () => {
 imageUploadZone.addEventListener('drop', async (e) => {
     e.preventDefault();
     imageUploadZone.classList.remove('drag-over');
+    const generation = modalEditorGeneration;
+    if (!editorAcceptsImages(generation)) return;
 
     const files = Array.from(e.dataTransfer.files).filter(f => f.type.startsWith('image/'));
     for (const file of files) {
-        const dataUrl = await readFileAsDataUrl(file);
-        await addImageFromDataUrl(dataUrl);
+        if (!editorHasImageRoom(generation)) break;
+        await withEditorImageWork(generation, async () => {
+            const dataUrl = await readFileAsDataUrl(file);
+            await addImageFromDataUrl(dataUrl, generation);
+        });
     }
 });
 
 function readFileAsDataUrl(file) {
-    return new Promise((resolve) => {
+    if (!file || !Number.isFinite(file.size) || file.size <= 0 || file.size > 25 * 1024 * 1024) {
+        return Promise.reject(new Error('Choose a non-empty image no larger than 25 MB. Your prompt was not changed.'));
+    }
+    return new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error('This image could not be read. Choose it again or try another image.'));
+        reader.onabort = () => reject(new Error('Image loading was cancelled. Your prompt was not changed.'));
         reader.readAsDataURL(file);
     });
 }
@@ -1278,6 +1481,8 @@ document.addEventListener('paste', async (e) => {
     // Only handle when modal is open
     if (!modalOverlay.classList.contains('active')) return;
     if (modalMode !== 'prompt') return;
+    const generation = modalEditorGeneration;
+    if (!editorAcceptsImages(generation)) return;
 
     // Check for image in clipboard items
     const items = Array.from(e.clipboardData.items);
@@ -1285,26 +1490,33 @@ document.addEventListener('paste', async (e) => {
 
     if (imageItem) {
         e.preventDefault();
+        if (!editorHasImageRoom(generation)) return;
         const file = imageItem.getAsFile();
         if (file) {
-            const dataUrl = await readFileAsDataUrl(file);
-            await addImageFromDataUrl(dataUrl);
-            showToast('Image pasted!');
+            await withEditorImageWork(generation, async () => {
+                const dataUrl = await readFileAsDataUrl(file);
+                if (await addImageFromDataUrl(dataUrl, generation)) showToast('Image pasted!');
+            });
             return;
         }
     }
 
-    // Also try Tauri clipboard (for screenshots)
+    // Leave ordinary text paste alone when no more images can be added.
+    if (modalImages.length >= MAX_PROMPT_IMAGES) return;
+    await withEditorImageWork(generation, () => queueImageImport(async () => {
+    if (!editorHasImageRoom(generation)) return;
     await attachmentCleanupQueue.catch(() => undefined);
     const result = await invoke('read_clipboard_image');
     if (result && result.filename) {
         e.preventDefault();
+        if (!editorAcceptsImages(generation)) { await discardStaleImageResults([result.filename]); return; }
         pendingModalAttachments.add(result.filename);
-        modalImages.push({ filename: result.filename, _previewUrl: result.data_url || '' });
+        modalImages.push({ filename: result.filename });
         setPromptOptionsExpanded(true);
         renderImagePreviews();
         showToast('Image pasted!');
     }
+    }));
 });
 
 // ─── Character Counter ─────────────────────────────────────────
@@ -1400,8 +1612,10 @@ $('#ctxDelete').addEventListener('click', async () => {
     if (!contextFolderId) return;
 
     const folder = folders.find(f => f.id === contextFolderId);
-    const name = folder ? folder.name : 'this folder';
-    const count = folder ? folder.prompts.length : 0;
+    if (!folder) return;
+    const reviewed = window.PromptLibraryDrafts.folderSnapshot(folder);
+    const name = reviewed.name;
+    const count = reviewed.promptIds.length;
 
     const confirmed = await showConfirm(
         `Delete "${name}"?`,
@@ -1411,8 +1625,13 @@ $('#ctxDelete').addEventListener('click', async () => {
     );
     if (!confirmed) return;
 
-    folders = await invoke('delete_folder', { id: contextFolderId });
-    if (activeFolderId === contextFolderId && folders.length > 0) {
+    try {
+        folders = await invoke('delete_folder', { id: reviewed.id, expectedName: reviewed.name, expectedPromptIds: reviewed.promptIds });
+    } catch (error) {
+        await refreshCommittedFolders().catch(() => undefined);
+        throw error;
+    }
+    if (activeFolderId === reviewed.id && folders.length > 0) {
         activeFolderId = folders[0].id;
     }
     renderFolders();
@@ -1489,14 +1708,26 @@ const shortcutRecorder = $('#shortcutRecorder');
 const recorderKeys = $('#recorderKeys');
 let isRecording = false;
 let recordedShortcut = '';
+let settingsReturnFocus = null;
+let settingsOperationBusy = false;
+let settingsGeneration = 0;
+const settingsImageWork = new Map();
+function setSettingsOperationBusy(busy) {
+    settingsOperationBusy = busy;
+    if (busy) stopRecording();
+    setControlsBusy(settingsOverlay, busy);
+    if (!busy) {
+        updateSettingsSaveState({ preserveMessage: true });
+        checkLibraryHealthBtn.disabled = libraryHealthInProgress;
+        $('#retryCleanupBtn').disabled = !runtimeLibraryReady;
+    }
+}
 
-function updateSettingsSaveState() {
+function updateSettingsSaveState({ preserveMessage = false } = {}) {
     if (!settingsSaveBtn || !settingsCancelBtn || !settingsSaveState) return;
-    settingsSaveBtn.disabled = !settingsDirty;
-    settingsCancelBtn.disabled = false;
-    settingsSaveState.textContent = settingsDirty
-        ? 'Unsaved changes'
-        : 'Saved';
+    settingsSaveBtn.disabled = settingsOperationBusy || (settingsImageWork.get(settingsGeneration) || 0) > 0 || !settingsDirty;
+    settingsCancelBtn.disabled = settingsOperationBusy;
+    if (!preserveMessage) settingsSaveState.textContent = settingsDirty ? 'Unsaved changes' : 'Saved';
 }
 
 function setSettingsDirty(dirty) {
@@ -1505,6 +1736,7 @@ function setSettingsDirty(dirty) {
 }
 
 function startSettingsDraft() {
+    settingsGeneration++;
     settingsDraft = { ...appSettings };
     pendingSettingsAttachments.clear();
     pendingWorkspaceBackground = getWorkspaceBackgroundFilename(appSettings);
@@ -1515,8 +1747,12 @@ function startSettingsDraft() {
     setSettingsDirty(false);
 }
 
-async function closeSettingsPanel({ revert = true } = {}) {
+async function closeSettingsPanel({ revert = true, force = false } = {}) {
+    if (settingsOperationBusy && !force) return;
+    settingsGeneration++;
     settingsOverlay.classList.remove('active');
+    settingsOverlay.setAttribute('inert', '');
+    settingsOverlay.setAttribute('aria-hidden', 'true');
     stopRecording();
     if (revert) {
         await hydrateSettings(appSettings);
@@ -1527,17 +1763,20 @@ async function closeSettingsPanel({ revert = true } = {}) {
     const pending = [...pendingSettingsAttachments];
     pendingSettingsAttachments.clear();
     await discardPendingAttachments(pending);
+    if (settingsReturnFocus instanceof HTMLElement && settingsReturnFocus.offsetParent !== null) settingsReturnFocus.focus();
+    else $('#settingsBtn').focus();
+    settingsReturnFocus = null;
 }
 
 async function saveSettingsChanges() {
-    if (!settingsDraft) return;
+    if (!settingsDraft || settingsOperationBusy) return;
+    if (settingsImageWork.get(settingsGeneration)) { settingsSaveState.textContent = 'Wait for the background image to finish loading.'; return; }
     if (!settingsDirty) {
-        await closeSettingsPanel({ revert: false });
+        await closeSettingsPanel({ revert: false, force: true });
         return;
     }
 
-    settingsSaveBtn.disabled = true;
-    settingsCancelBtn.disabled = true;
+    setSettingsOperationBusy(true);
     settingsSaveState.textContent = 'Saving appearance...';
 
     try {
@@ -1558,7 +1797,7 @@ async function saveSettingsChanges() {
         }
 
         await hydrateSettings(settings);
-        await closeSettingsPanel({ revert: false });
+        await closeSettingsPanel({ revert: false, force: true });
         showToast('Appearance saved!');
     } catch (error) {
         console.error('Failed to save settings:', error);
@@ -1566,17 +1805,24 @@ async function saveSettingsChanges() {
         settingsSaveState.textContent = `Save failed: ${errorText}`;
         settingsCancelBtn.disabled = false;
         settingsSaveBtn.disabled = false;
-    }
+    } finally { setSettingsOperationBusy(false); }
 }
 
-$('#settingsBtn').addEventListener('click', async () => {
+async function openSettingsPanel() {
+    if (settingsOperationBusy) return;
+    settingsReturnFocus = document.activeElement;
     await hydrateSettings(await invoke('get_settings'));
     startSettingsDraft();
+    settingsOverlay.removeAttribute('inert');
+    settingsOverlay.setAttribute('aria-hidden', 'false');
     settingsOverlay.classList.add('active');
+    $('#settingsClose').focus();
+    refreshRuntimeStatus();
     refreshLibraryHealth().catch((error) => {
         console.error('Could not refresh library health:', error);
     });
-});
+}
+$('#settingsBtn').addEventListener('click', openSettingsPanel);
 
 $('#settingsClose').addEventListener('click', async () => {
     await closeSettingsPanel();
@@ -1598,6 +1844,7 @@ settingsOverlay.addEventListener('click', async (e) => {
 
 $('#shortcutRecordBtn').addEventListener('click', () => {
     shortcutRecorder.style.display = 'flex';
+    $('#recorderCancel').focus();
     isRecording = true;
     recordedShortcut = '';
     recorderKeys.textContent = 'Waiting...';
@@ -1608,37 +1855,60 @@ $('#recorderCancel').addEventListener('click', () => {
 });
 
 $('#recorderSave').addEventListener('click', async () => {
-    if (!recordedShortcut) return;
+    if (!recordedShortcut || settingsOperationBusy) return;
+    const requested = recordedShortcut;
+    setSettingsOperationBusy(true);
     try {
-        await invoke('set_shortcut', { shortcut: recordedShortcut });
-        shortcutDisplay.textContent = recordedShortcut;
-        appSettings.shortcut = recordedShortcut;
+        await invoke('set_shortcut', { shortcut: requested });
+        shortcutDisplay.textContent = requested;
+        appSettings.shortcut = requested;
         showToast('Shortcut updated!');
     } catch (e) {
-        showToast('Invalid shortcut: ' + e);
+        showToast('Could not change shortcut: ' + e);
     }
     stopRecording();
+    await refreshRuntimeStatus();
+    setSettingsOperationBusy(false);
 });
 
 async function pickWorkspaceBackground() {
-    await attachmentCleanupQueue.catch(() => undefined);
-    const result = await invoke('select_images');
-    const image = Array.isArray(result) ? result[0] : null;
-    if (!image || !image.filename) return;
-
-    pendingSettingsAttachments.add(image.filename);
-    if (!settingsDraft) settingsDraft = { ...appSettings };
-    pendingWorkspaceBackground = image.filename;
-    settingsDraft = {
-        ...settingsDraft,
-        main_background: image.filename,
-        sidebar_background: image.filename,
-    };
-    await previewWorkspaceBackground(image.filename);
-    setSettingsDirty(true);
+    if (settingsOperationBusy) return;
+    const generation = settingsGeneration;
+    settingsImageWork.set(generation, (settingsImageWork.get(generation) || 0) + 1);
+    updateSettingsSaveState({ preserveMessage: true });
+    settingsSaveState.textContent = 'Loading background image...';
+    try {
+        return await queueImageImport(async () => {
+            if (generation !== settingsGeneration || settingsOperationBusy || !settingsOverlay.classList.contains('active')) return;
+            await attachmentCleanupQueue.catch(() => undefined);
+            const result = await invoke('select_images');
+            const image = Array.isArray(result) ? result[0] : null;
+            if (!image || !image.filename) return;
+            if (generation !== settingsGeneration || settingsOperationBusy || !settingsOverlay.classList.contains('active')) {
+                await discardStaleImageResults(result.map(image => image.filename));
+                return;
+            }
+            pendingSettingsAttachments.add(image.filename);
+            if (!settingsDraft) settingsDraft = { ...appSettings };
+            pendingWorkspaceBackground = image.filename;
+            settingsDraft = { ...settingsDraft, main_background: image.filename, sidebar_background: image.filename };
+            try {
+                await previewWorkspaceBackground(image.filename);
+                if (generation === settingsGeneration && settingsOverlay.classList.contains('active')) setSettingsDirty(true);
+            } finally {
+                await discardStaleImageResults(result.slice(1).map(other => other.filename).filter(name => name !== image.filename));
+            }
+        });
+    } finally {
+        const count = (settingsImageWork.get(generation) || 1) - 1;
+        if (count) settingsImageWork.set(generation, count); else settingsImageWork.delete(generation);
+        if (generation === settingsGeneration) updateSettingsSaveState();
+    }
 }
 
 async function clearWorkspaceBackground() {
+    if (settingsOperationBusy) return;
+    settingsGeneration++;
     if (!settingsDraft) settingsDraft = { ...appSettings };
     pendingWorkspaceBackground = '';
     settingsDraft = {
@@ -1654,12 +1924,15 @@ workspaceBgUploadBtn?.addEventListener('click', () => pickWorkspaceBackground())
 workspaceBgClearBtn?.addEventListener('click', () => clearWorkspaceBackground());
 
 function setBackupControlsBusy(isBusy, message = '') {
+    setSettingsOperationBusy(isBusy);
     if (backupLibraryBtn) backupLibraryBtn.disabled = isBusy;
     if (restoreLibraryBtn) restoreLibraryBtn.disabled = isBusy;
+    document.querySelectorAll('#settingsOverlay .retained-open-btn').forEach(button => { button.disabled = isBusy; });
     if (message && libraryBackupStatus) libraryBackupStatus.textContent = message;
 }
 
 backupLibraryBtn?.addEventListener('click', async () => {
+    if (settingsOperationBusy) return;
     setBackupControlsBusy(true, 'Choose where to save your backup...');
     try {
         const result = await invoke('backup_library');
@@ -1682,6 +1955,10 @@ backupLibraryBtn?.addEventListener('click', async () => {
 async function chooseAndRestoreBackup(recovering = false) {
     const preview = await invoke('choose_backup_for_restore');
     if (!preview) return null;
+    return confirmAndRestoreBackup(preview, recovering);
+}
+
+async function confirmAndRestoreBackup(preview, recovering = false) {
     const { summary, token } = preview;
     const filename = summary.path.split(/[\\/]/).pop();
     const missing = summary.missing_attachment_count;
@@ -1697,11 +1974,15 @@ async function chooseAndRestoreBackup(recovering = false) {
         description,
         missing ? 'Restore Without Missing Images' : 'Restore Backup'
     );
-    if (!confirmed) return null;
+    if (!confirmed) {
+        await invoke('cancel_backup_restore', { token });
+        return null;
+    }
     return invoke('restore_library', { token, allowIncomplete: missing > 0 });
 }
 
 restoreLibraryBtn?.addEventListener('click', async () => {
+    if (settingsOperationBusy) return;
 
     setBackupControlsBusy(true, 'Choose the backup you want to restore...');
     try {
@@ -1719,7 +2000,7 @@ restoreLibraryBtn?.addEventListener('click', async () => {
         renderFolders();
         renderPrompts();
         updatePromptCount();
-        await closeSettingsPanel({ revert: false });
+        await closeSettingsPanel({ revert: false, force: true });
 
         const missingNote = result.missing_attachment_count
             ? ` ${result.missing_attachment_count} referenced attachment${result.missing_attachment_count === 1 ? ' was' : 's were'} missing from that backup.`
@@ -1733,29 +2014,27 @@ restoreLibraryBtn?.addEventListener('click', async () => {
 });
 
 async function refreshLibraryHealth() {
-    if (!libraryHealthStatus || !checkLibraryHealthBtn) return;
+    if (!libraryHealthStatus || !checkLibraryHealthBtn || libraryHealthInProgress) return;
+    libraryHealthInProgress = true;
     checkLibraryHealthBtn.disabled = true;
     libraryHealthStatus.textContent = 'Checking the database and attachments...';
     try {
         const health = await invoke('get_library_health');
-        const totalSize = health.database_size_bytes + health.attachment_size_bytes;
-        const missing = health.missing_attachment_count
-            ? ` · ${health.missing_attachment_count} missing attachment${health.missing_attachment_count === 1 ? '' : 's'}`
-            : '';
-        const warning = health.backup_warning ? ` ${health.backup_warning}` : '';
-        const needsAttention = health.missing_attachment_count > 0 || !!health.backup_warning;
-        libraryHealthStatus.textContent = `${needsAttention ? 'Needs attention' : 'Healthy'} · ${health.prompt_count} prompt${health.prompt_count === 1 ? '' : 's'} · ${health.attachment_count} attachment${health.attachment_count === 1 ? '' : 's'} · ${formatBytes(totalSize)} · ${health.automatic_backup_count} automatic backup${health.automatic_backup_count === 1 ? '' : 's'}${missing}.${warning}`;
-        libraryHealthStatus.classList.toggle('has-warning', needsAttention);
+        const model = PromptLibraryOperations.healthMessage(health,
+            formatBytes(health.database_size_bytes + health.attachment_size_bytes));
+        libraryHealthStatus.textContent = model.text;
+        libraryHealthStatus.classList.toggle('has-warning', model.warning);
     } catch (error) {
         libraryHealthStatus.textContent = `Check failed: ${String(error).replace(/^Error:\s*/, '')}`;
         libraryHealthStatus.classList.add('has-warning');
         const status = await invoke('get_library_status');
         if (!status.ready) {
-            await closeSettingsPanel({ revert: false });
+            await closeSettingsPanel({ revert: false, force: true });
             showRecovery(status);
         }
     } finally {
-        checkLibraryHealthBtn.disabled = false;
+        libraryHealthInProgress = false;
+        checkLibraryHealthBtn.disabled = settingsOperationBusy;
     }
 }
 
@@ -1770,13 +2049,16 @@ const resetLibraryStatus = $('#resetLibraryStatus');
 const emptyStateStarter = $('#emptyStateStarter');
 
 async function addStarterPrompts(button, status) {
+    const fromSettings = button === addStarterPromptsBtn;
+    if (fromSettings && settingsOperationBusy) return;
+    if (fromSettings) setSettingsOperationBusy(true);
     if (button) button.disabled = true;
     if (status) status.textContent = 'Adding starter prompts...';
     try {
         const result = await invoke('add_starter_prompts');
         folders = result.folders;
-        if (!activeFolderId || !folders.some(f => f.id === activeFolderId)) {
-            activeFolderId = folders[0] ? folders[0].id : null;
+        if (!folders.some(f => f.id === activeFolderId && f.prompts.length)) {
+            activeFolderId = folders.find(f => f.prompts.length)?.id || folders[0]?.id || null;
         }
         renderFolders();
         renderPrompts();
@@ -1786,9 +2068,12 @@ async function addStarterPrompts(button, status) {
         if (status) status.textContent = message;
         showToast(message);
     } catch (error) {
-        if (status) status.textContent = `Could not add them: ${String(error).replace(/^Error:\s*/, '')}`;
+        const message = `Could not add them: ${String(error).replace(/^Error:\s*/, '')}`;
+        if (status) status.textContent = message;
+        showToast(message);
     } finally {
         if (button) button.disabled = false;
+        if (fromSettings) setSettingsOperationBusy(false);
     }
 }
 
@@ -1796,13 +2081,15 @@ addStarterPromptsBtn?.addEventListener('click', () => addStarterPrompts(addStart
 emptyStateStarter?.addEventListener('click', () => addStarterPrompts(emptyStateStarter, null));
 
 resetLibraryBtn?.addEventListener('click', async () => {
+    if (settingsOperationBusy) return;
     const confirmed = await showConfirm(
         'Clear the library?',
-        'Every folder and prompt is removed. A copy of your current library and attachments is kept in the app\'s recovery folder, so this can be undone by restoring it.',
+        'Every folder and prompt is removed. A complete backup is kept in the app\'s recovery folder. Use Restore backup in Settings to bring it back; the file chooser opens that folder.',
         'Clear Library'
     );
     if (!confirmed) return;
 
+    setSettingsOperationBusy(true);
     resetLibraryBtn.disabled = true;
     if (resetLibraryStatus) resetLibraryStatus.textContent = 'Clearing the library...';
     try {
@@ -1814,16 +2101,19 @@ resetLibraryBtn?.addEventListener('click', async () => {
         renderPrompts();
         if (resetLibraryStatus) {
             resetLibraryStatus.textContent = result.preservedDatabase
-                ? 'Library cleared. The previous one was kept in the recovery folder.'
+                ? `Library cleared. Restore backup can open the saved copy: ${result.safetyBackup}`
                 : 'Library cleared.';
         }
-        showToast('Library cleared');
+        await hydrateSettings(await invoke('get_settings'));
+        await closeSettingsPanel({ revert: false, force: true });
+        showToast('Library cleared. Use Restore backup in Settings to bring it back.');
     } catch (error) {
         if (resetLibraryStatus) {
             resetLibraryStatus.textContent = `Could not clear it: ${String(error).replace(/^Error:\s*/, '')}`;
         }
     } finally {
         resetLibraryBtn.disabled = false;
+        setSettingsOperationBusy(false);
     }
 });
 
@@ -1833,6 +2123,7 @@ function setRecoveryBusy(isBusy, message = '') {
     if (recoverAutomaticBtn) recoverAutomaticBtn.disabled = isBusy || !automaticRecoveryAvailable;
     if (recoverPortableBtn) recoverPortableBtn.disabled = isBusy;
     if (startFreshBtn) startFreshBtn.disabled = isBusy;
+    document.querySelectorAll('#recoveryOverlay .retained-open-btn').forEach(button => { button.disabled = isBusy; });
     if (message && recoveryDetail) recoveryDetail.textContent = message;
 }
 
@@ -1846,7 +2137,10 @@ function showRecovery(status) {
     } else {
         recoverAutomaticBtn.removeAttribute('title');
     }
+    recoveryOverlay.removeAttribute('inert');
+    recoveryOverlay.setAttribute('aria-hidden', 'false');
     recoveryOverlay.classList.add('active');
+    if (!document.querySelector('.support-overlay.active, .retained-overlay.active, .confirm-overlay.active')) recoverPortableBtn.focus();
 }
 
 async function loadLibraryWorkspace() {
@@ -1862,8 +2156,12 @@ async function loadLibraryWorkspace() {
 
 async function completeRecovery(message) {
     recoveryOverlay.classList.remove('active');
+    recoveryOverlay.setAttribute('inert', '');
+    recoveryOverlay.setAttribute('aria-hidden', 'true');
     await loadLibraryWorkspace();
     await setupDataChangeListener();
+    await refreshRuntimeStatus();
+    $('#addPromptBtn').focus();
     showToast(message);
 }
 
@@ -1931,9 +2229,11 @@ function previewGlassSettings() {
 accentColorPicker?.addEventListener('input', previewGlassSettings);
 
 function stopRecording() {
+    const restoreFocus = shortcutRecorder.contains(document.activeElement);
     isRecording = false;
     shortcutRecorder.style.display = 'none';
     recordedShortcut = '';
+    if (restoreFocus && settingsOverlay.classList.contains('active')) $('#shortcutRecordBtn').focus();
 }
 
 // ─── Motion Enhancements ───────────────────────────────────────
@@ -2078,7 +2378,10 @@ async function toggleThemeWithReveal(triggerEl) {
 }
 
 document.addEventListener('keydown', (e) => {
-    if (!isRecording) return;
+    if (!isRecording || supportOverlay.classList.contains('active')) return;
+    if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); stopRecording(); $('#shortcutRecordBtn').focus(); return; }
+    if (e.key === 'Tab') return;
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && ['Enter', ' '].includes(e.key) && e.target.closest('.recorder-actions button')) return;
     e.preventDefault();
     e.stopPropagation();
 
@@ -2119,7 +2422,20 @@ document.addEventListener('keydown', (e) => {
 
 // Keyboard shortcuts
 document.addEventListener('keydown', async (e) => {
-    if (isRecording) return; // Don't process normal shortcuts while recording
+    if (lightboxOverlay.classList.contains('active')) {
+        if (e.key === 'Tab') trapFocusWithin(lightboxOverlay, e);
+        if (e.key === 'Escape') { e.preventDefault(); closeLightbox(); }
+        return;
+    }
+    if (supportOverlay.classList.contains('active')) {
+        if (e.key === 'Tab') trapFocusWithin(supportOverlay, e);
+        if (e.key === 'Escape') { e.preventDefault(); await closeSupportReport(); }
+        return;
+    }
+    if (isRecording) {
+        if (e.key === 'Tab') trapFocusWithin(shortcutRecorder, e);
+        return;
+    }
 
     if (variableOverlay.classList.contains('active')) {
         if (e.key === 'Tab') trapFocusWithin(variableOverlay, e);
@@ -2142,8 +2458,32 @@ document.addEventListener('keydown', async (e) => {
         return;
     }
 
+    if (retainedOverlay.classList.contains('active')) {
+        if (e.key === 'Tab') trapFocusWithin(retainedOverlay, e);
+        if (e.key === 'Escape') { e.preventDefault(); closeRetainedCopies(); }
+        return;
+    }
+    if (recoveryOverlay.classList.contains('active')) {
+        if (e.key === 'Tab') trapFocusWithin(recoveryOverlay, e);
+        if ((e.ctrlKey || e.metaKey) && ['n', 'f', 'b'].includes(e.key)) e.preventDefault();
+        return;
+    }
+    if (settingsOverlay.classList.contains('active')) {
+        if (e.key === 'Tab') trapFocusWithin(settingsOverlay, e);
+        if (e.key === 'Escape') { e.preventDefault(); await closeSettingsPanel(); }
+        if ((e.ctrlKey || e.metaKey) && ['n', 'f', 'b'].includes(e.key)) e.preventDefault();
+        return;
+    }
+
     if (e.key === 'Tab' && modalOverlay.classList.contains('active')) {
         trapFocusWithin(modalOverlay, e);
+    }
+
+    // Workspace shortcuts must not replace a draft or move focus behind its dialog.
+    if (modalOverlay.classList.contains('active') && (e.ctrlKey || e.metaKey)
+        && ['n', 'f', 'b'].includes(e.key.toLowerCase())) {
+        e.preventDefault();
+        return;
     }
 
     // Escape closes overlays
@@ -2185,6 +2525,334 @@ document.addEventListener('keydown', async (e) => {
     }
 });
 
+// ─── Local operations and explicitly reviewed diagnostics ──────
+let runtimeRefreshTimer = null;
+function scheduleRuntimeRefresh() {
+    clearTimeout(runtimeRefreshTimer);
+    runtimeRefreshTimer = setTimeout(refreshRuntimeStatus, 150);
+}
+
+async function refreshRuntimeStatus() {
+    try {
+        // Status refresh must not trigger recursive app-error recovery checks.
+        const status = await window.__TAURI__.core.invoke('get_runtime_status');
+        runtimeLibraryReady = status.library_ready;
+        const shortcut = PromptLibraryOperations.shortcutMessage(status);
+        const hasWarning = shortcut.warning || status.attachment_cleanup_warning || status.automatic_backup_warning;
+        $('#operationsBanner').hidden = !status.library_ready || !hasWarning;
+        $('#operationsBannerText').textContent = status.automatic_backup_warning
+            ? 'Your library is saved, but an automatic backup needs attention. Open Settings to back up and check your library.'
+            : status.attachment_cleanup_warning
+                ? 'Your library is saved, but unused image cleanup needs attention. Open Settings to retry.'
+                : shortcut.text;
+        $('#shortcutStatus').textContent = shortcut.text;
+        $('#shortcutStatus').classList.toggle('has-warning', shortcut.warning);
+        $('#cleanupStatus').textContent = status.attachment_cleanup_warning
+            ? 'Some unused images could not be removed. Saved prompts are safe. Retry cleanup after checking free space and folder access.'
+            : 'No cleanup failure is recorded. Retry Cleanup checks for unused images without removing images your library uses.';
+        $('#cleanupStatus').classList.toggle('has-warning', status.attachment_cleanup_warning);
+        $('#retryCleanupBtn').disabled = !status.library_ready;
+        document.querySelectorAll('.app-version-label').forEach(element => {
+            element.textContent = `Prompt Library Desktop ${status.app_version} · ${status.platform} · ${status.architecture}`;
+        });
+    } catch (error) {
+        $('#shortcutStatus').textContent = 'App status could not be checked. Reopen Settings to retry.';
+        $('#cleanupStatus').textContent = 'Cleanup status could not be checked. Reopen Settings to retry.';
+        console.error('Could not refresh app status:', error);
+    }
+}
+
+$('#retryCleanupBtn').addEventListener('click', async () => {
+    if (settingsOperationBusy) return;
+    if (pendingModalAttachments.size || pendingSettingsAttachments.size || editorImageWork.size || settingsImageWork.size) { $('#cleanupStatus').textContent = 'Save or cancel your image changes before retrying cleanup.'; return; }
+    setSettingsOperationBusy(true);
+    $('#retryCleanupBtn').disabled = true;
+    $('#cleanupStatus').textContent = 'Checking unused images…';
+    try {
+        const count = await invoke('retry_attachment_cleanup');
+        showToast(`Cleanup complete: ${count} unused image${count === 1 ? '' : 's'} removed.`);
+    } catch (error) {
+        showToast('Cleanup could not finish. Saved prompts are safe.');
+    } finally { await refreshRuntimeStatus(); setSettingsOperationBusy(false); }
+});
+
+$('#operationsSettingsBtn').addEventListener('click', openSettingsPanel);
+
+const supportOverlay = $('#supportOverlay');
+const supportPreview = $('#supportReportPreview');
+const supportStatus = $('#supportReportStatus');
+const supportSave = $('#supportSaveBtn');
+const supportCancel = $('#supportCancelBtn');
+let supportToken = null;
+let supportGeneration = 0;
+let supportBusy = false;
+let supportReturnFocus = null;
+
+async function closeSupportReport() {
+    if (supportBusy) return;
+    supportGeneration++;
+    const token = supportToken;
+    supportToken = null;
+    supportPreview.value = '';
+    supportOverlay.classList.remove('active');
+    if (supportReturnFocus instanceof HTMLElement && supportReturnFocus.offsetParent !== null) supportReturnFocus.focus();
+    supportReturnFocus = null;
+    if (token) {
+        try { await invoke('cancel_support_report', { token }); }
+        catch (error) { console.error('Could not release report preview:', error); }
+    }
+}
+
+async function openSupportReport() {
+    if (supportOverlay.classList.contains('active')) return;
+    stopRecording();
+    const generation = ++supportGeneration;
+    supportReturnFocus = document.activeElement;
+    supportToken = null;
+    supportPreview.value = '';
+    supportSave.disabled = true;
+    supportStatus.textContent = 'Preparing a private report…';
+    supportOverlay.classList.add('active');
+    supportCancel.focus();
+    try {
+        const preview = await invoke('prepare_support_report');
+        if (generation !== supportGeneration) {
+            await invoke('cancel_support_report', { token: preview.token });
+            return;
+        }
+        supportToken = preview.token;
+        supportPreview.value = JSON.stringify(preview.report, null, 2);
+        supportStatus.textContent = 'Review the exact contents above. Saving does not send this report.';
+        supportSave.disabled = false;
+    } catch (error) {
+        if (generation === supportGeneration) supportStatus.textContent = 'The report could not be prepared. Your library was not changed. Close this window and try again.';
+    }
+}
+
+document.querySelectorAll('.review-support-btn').forEach(button => button.addEventListener('click', openSupportReport));
+supportCancel.addEventListener('click', closeSupportReport);
+supportSave.addEventListener('click', async () => {
+    if (!supportToken || supportBusy) return;
+    supportBusy = true;
+    supportCancel.disabled = true;
+    supportSave.disabled = true;
+    supportStatus.textContent = 'Choose where to save your report…';
+    let saved = false;
+    try {
+        saved = await invoke('save_support_report', { token: supportToken });
+        supportStatus.textContent = saved ? 'Report saved.' : 'Cancelled. No report was saved. You can try again or close this window.';
+    } catch (error) {
+        supportStatus.textContent = `Report could not be saved: ${String(error).replace(/^Error:\s*/, '')}`;
+    } finally {
+        supportBusy = false;
+        supportCancel.disabled = false;
+        supportSave.disabled = false;
+        supportSave.focus();
+    }
+    if (saved) { await closeSupportReport(); showToast('Support report saved. Nothing was sent.'); }
+});
+
+// ─── Retained recovery copies ──────────────────────────────────
+const retainedOverlay = $('#retainedOverlay');
+const retainedList = $('#retainedList');
+const retainedStatus = $('#retainedStatus');
+let retainedGeneration = 0;
+let retainedLoading = false;
+let retainedBusy = false;
+let retainedReturnFocus = null;
+
+function setRetainedBusy(busy) {
+    retainedBusy = busy;
+    retainedOverlay.querySelectorAll('button, select').forEach(control => { control.disabled = busy; });
+    $('#retainedRefreshBtn').disabled = busy || retainedLoading;
+    $('#retainedKeepBtn').disabled = busy || retainedLoading || recoveryOverlay.classList.contains('active');
+    $('#retainedKeepBtn').title = recoveryOverlay.classList.contains('active') ? 'Recover your library before keeping a new copy' : 'Save a complete local recovery backup without replacing your library';
+    retainedList.setAttribute('aria-busy', String(busy || retainedLoading));
+}
+
+function closeRetainedCopies(restoreFocus = true) {
+    if (retainedBusy) return;
+    retainedGeneration++;
+    retainedOverlay.classList.remove('active');
+    retainedList.replaceChildren();
+    if (restoreFocus) {
+        if (retainedReturnFocus instanceof HTMLElement && retainedReturnFocus.offsetParent !== null) retainedReturnFocus.focus();
+        else if (recoveryOverlay.classList.contains('active')) recoverPortableBtn.focus();
+        else $('#settingsBtn').focus();
+    }
+    retainedReturnFocus = null;
+}
+
+async function refreshRetainedCopies() {
+    if (retainedLoading || retainedBusy) return;
+    const generation = retainedGeneration;
+    retainedLoading = true;
+    retainedList.replaceChildren();
+    retainedStatus.textContent = 'Counting retained copies. No files are being changed…';
+    $('#retainedTitle').focus({ preventScroll: true });
+    setRetainedBusy(false);
+    try {
+        const inventory = await invoke('list_retained_copies');
+        if (generation !== retainedGeneration) return;
+        retainedStatus.textContent = `${inventory.entries.length} retained copies · ${formatBytes(inventory.known_size_bytes)} in recognized copies.`
+            + (inventory.unrecognized_entries ? ` ${inventory.unrecognized_entries} unrecognized entries are excluded from this total and left untouched.` : '')
+            + (inventory.entries.length ? ' Contents are checked when you preview a restore.' : ' No retained copies were found. You can still choose a backup file.');
+        for (const entry of inventory.entries) {
+            const model = PromptLibraryRecovery.copyModel(entry);
+            const row = document.createElement('section');
+            row.className = 'retained-copy';
+            const title = document.createElement('h3');
+            title.textContent = entry.origin;
+            const details = document.createElement('p');
+            const date = entry.modified_seconds == null ? 'Date unavailable' : new Date(entry.modified_seconds * 1000).toLocaleString();
+            details.textContent = `${entry.name} · ${date} · ${formatBytes(entry.size_bytes)}`;
+            const note = document.createElement('p');
+            note.className = 'retained-copy-note';
+            note.textContent = model.note;
+            row.append(title, details, note);
+            let imageSource = null;
+            if (model.needsImages) {
+                const label = document.createElement('label');
+                label.textContent = 'Images for this library';
+                imageSource = document.createElement('select');
+                imageSource.id = `retained-images-${entry.id}`;
+                label.htmlFor = imageSource.id;
+                imageSource.add(new Option('Choose images…', ''));
+                imageSource.add(new Option('Images currently in the app', 'live'));
+                inventory.entries.filter(copy => copy.kind === 'images').forEach(copy => imageSource.add(new Option(copy.name, copy.id)));
+                row.append(label, imageSource);
+            }
+            const actions = document.createElement('div');
+            actions.className = 'retained-actions';
+            if (model.action) {
+                const preview = document.createElement('button');
+                preview.type = 'button';
+                preview.className = 'support-action support-action-primary retained-preview';
+                preview.textContent = model.action;
+                preview.setAttribute('aria-label', `${model.action}: ${entry.name}`);
+                preview.addEventListener('click', () => previewRetainedCopy(entry, imageSource, note));
+                actions.append(preview);
+            }
+            if (entry.can_remove) {
+                const remove = document.createElement('button');
+                remove.type = 'button';
+                remove.className = 'support-action support-action-secondary retained-remove';
+                remove.textContent = 'Review Removal';
+                remove.setAttribute('aria-label', `Review removal: ${entry.name}`);
+                remove.addEventListener('click', () => removeRetainedCopy(entry));
+                actions.append(remove);
+            }
+            row.append(actions);
+            retainedList.append(row);
+        }
+        // New list contents should start at the heading, even when the footer
+        // was focused before the asynchronous rows arrived.
+        retainedList.parentElement.scrollTop = 0;
+    } catch (error) {
+        if (generation === retainedGeneration) retainedStatus.textContent = `The retained-copy list could not be completed: ${String(error).replace(/^Error:\s*/, '')}. No files were changed. Refresh to retry.`;
+    } finally {
+        retainedLoading = false;
+        setRetainedBusy(false);
+    }
+}
+
+async function openRetainedCopies() {
+    if (retainedBusy || retainedOverlay.classList.contains('active')) return;
+    if (retainedLoading) { showToast('The previous copy check is finishing. Try again in a moment.'); return; }
+    stopRecording();
+    retainedReturnFocus = document.activeElement;
+    retainedGeneration++;
+    retainedOverlay.classList.add('active');
+    $('#retainedTitle').focus({ preventScroll: true });
+    await refreshRetainedCopies();
+}
+
+async function previewRetainedCopy(entry, imageSource, note) {
+    if (retainedBusy || retainedLoading) return;
+    if (imageSource && !imageSource.value) {
+        retainedStatus.textContent = 'Choose which images belong to this preserved library. The app will not guess a pairing.';
+        imageSource.focus();
+        return;
+    }
+    setRetainedBusy(true);
+    retainedStatus.textContent = entry.kind === 'portable'
+        ? 'Checking the selected backup. Your library has not been replaced…'
+        : 'Preparing a portable recovery copy. The preserved original will not be changed. The prepared copy is kept even if you cancel replacement…';
+    let restored = false;
+    try {
+        const preview = await invoke('preview_retained_copy', { id: entry.id, imageSourceId: imageSource?.value || null });
+        note.textContent = PromptLibraryRecovery.checkedSummary(preview.summary);
+        const result = await confirmAndRestoreBackup(preview, recoveryOverlay.classList.contains('active'));
+        if (!result) {
+            retainedStatus.textContent = 'Restore cancelled. Your library was not changed. Any prepared portable copy is retained; refresh to see it.';
+            return;
+        }
+        restored = true;
+        await closeSettingsPanel({ revert: false, force: true });
+        await completeRecovery(`Library restored: ${result.prompt_count} prompts.`);
+        setRetainedBusy(false);
+        closeRetainedCopies(false);
+    } catch (error) {
+        retainedStatus.textContent = restored
+            ? 'The backup was restored, but the workspace could not refresh. Your files were kept. Restart the app to open the restored library.'
+            : `This copy could not be used: ${String(error).replace(/^Error:\s*/, '')}. The preserved original has not been removed.`;
+    } finally {
+        setRetainedBusy(false);
+        if (retainedOverlay.classList.contains('active')) $('#retainedCloseBtn').focus();
+    }
+}
+
+async function removeRetainedCopy(entry) {
+    if (retainedBusy || retainedLoading) return;
+    setRetainedBusy(true);
+    retainedStatus.textContent = 'Checking this copy and another complete safety backup before offering removal…';
+    let token = null;
+    try {
+        const review = await invoke('review_retained_removal', { id: entry.id });
+        token = review.token;
+        const confirmed = await showConfirm('Permanently remove this retained copy?',
+            `${review.name} uses ${formatBytes(review.size_bytes)}. This cannot be undone. It removes only this retained copy; your current library is kept. Another complete portable recovery copy will remain, but it may contain different data.`, 'Remove This Copy');
+        if (!confirmed) {
+            await invoke('cancel_retained_removal', { token });
+            token = null;
+            retainedStatus.textContent = 'Removal cancelled. No files were removed.';
+            return;
+        }
+        const removed = await invoke('remove_retained_copy', { token });
+        token = null;
+        setRetainedBusy(false);
+        await refreshRetainedCopies();
+        retainedStatus.textContent = `Removed one retained copy (${formatBytes(removed)}). ` + retainedStatus.textContent;
+    } catch (error) {
+        retainedStatus.textContent = `Removal stopped: ${String(error).replace(/^Error:\s*/, '')}`;
+    } finally {
+        if (token) {
+            try { await invoke('cancel_retained_removal', { token }); }
+            catch (error) { console.error('Could not release the removal preview:', error); }
+        }
+        setRetainedBusy(false);
+        $('#retainedCloseBtn').focus();
+    }
+}
+
+document.querySelectorAll('.retained-open-btn').forEach(button => button.addEventListener('click', openRetainedCopies));
+$('#retainedCloseBtn').addEventListener('click', () => closeRetainedCopies());
+$('#retainedRefreshBtn').addEventListener('click', refreshRetainedCopies);
+$('#retainedKeepBtn').addEventListener('click', async () => {
+    if (retainedBusy || retainedLoading) return;
+    setRetainedBusy(true);
+    retainedStatus.textContent = 'Keeping a complete local recovery copy. Your library will not be replaced…';
+    try {
+        await invoke('keep_current_recovery_copy');
+        setRetainedBusy(false);
+        await refreshRetainedCopies();
+        retainedStatus.textContent = 'A complete current copy was kept. ' + retainedStatus.textContent;
+    } catch (error) {
+        retainedStatus.textContent = `Could not keep a complete copy: ${String(error).replace(/^Error:\s*/, '')}. Your library was not replaced.`;
+    } finally { setRetainedBusy(false); $('#retainedCloseBtn').focus(); }
+});
+
+
 // ─── Init ──────────────────────────────────────────────────────
 async function init() {
     const status = await invoke('get_library_status');
@@ -2194,6 +2862,7 @@ async function init() {
     } else {
         showRecovery(status);
     }
+    await refreshRuntimeStatus();
     requestAnimationFrame(() => {
         document.body.classList.remove('app-booting');
         document.body.classList.add('app-ready');
@@ -2205,6 +2874,7 @@ async function setupDataChangeListener() {
     if (dataChangeListenerReady) return;
     if (window.__TAURI__ && window.__TAURI__.event) {
         await window.__TAURI__.event.listen('folders-changed', async () => {
+            scheduleRuntimeRefresh();
             folders = await invoke('get_folders');
             renderFolders();
             renderPrompts();

@@ -1,0 +1,56 @@
+{
+  "architecture": "aarch64",
+  "cases": [
+    {
+      "export_ms": 437.317542,
+      "folders": 20,
+      "image_bytes": 221473362,
+      "image_count": 11,
+      "initial_save_ms": 879.051167,
+      "name": "typical_with_images",
+      "preview_ms": 548.801125,
+      "prompts": 1000,
+      "retained_fixture_bytes": 1334383142,
+      "save_including_snapshot": {
+        "median_ms": 520.724375,
+        "p95_ms": 637.460375,
+        "sample_count": 3,
+        "samples_ms": [
+          637.460375,
+          520.724375,
+          452.178458
+        ]
+      },
+      "single_image_preview_generation": {
+        "median_ms": 46.017208,
+        "p95_ms": 65.146417,
+        "sample_count": 11,
+        "samples_ms": [
+          49.585625,
+          45.188417,
+          46.66125,
+          46.321167,
+          46.186875,
+          44.561125,
+          45.602083,
+          46.017208,
+          44.85575,
+          45.734458,
+          65.146417
+        ]
+      }
+    }
+  ],
+  "image_mode_mb": 200,
+  "limitations": "Warm filesystem cache; storage calls only. No native startup/IPC, renderer, memory, or clean-machine claim. Small samples are preliminary measurements.",
+  "profile": "release",
+  "schema_version": 1,
+  "source_sha256": "6d9ffb2d713992045dd7c2fc98607946923fe16d1258b8d619e4167e69d2772e",
+  "environment": {
+    "node": "v24.22.2",
+    "platform": "darwin",
+    "architecture": "arm64",
+    "cpu": "Apple M1",
+    "memory_bytes": 8589934592
+  }
+}

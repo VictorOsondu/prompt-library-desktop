@@ -15,9 +15,9 @@ even if every test passes.
 
 You need:
 
-- [Rust](https://rustup.rs) (stable)
-- [Node.js 18+](https://nodejs.org) — for the test runner and check scripts only
-- `cargo install tauri-cli`
+- [Rustup](https://rustup.rs), using `rust-toolchain.toml`
+- [Node.js](https://nodejs.org), matching `.node-version` — developer tooling only
+- `cargo install tauri-cli --locked --version 2.11.4`
 
 On macOS, also `xcode-select --install`. On Windows, install
 [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
@@ -35,7 +35,7 @@ There is no `npm install` step. The app has no npm dependencies, and keeping it
 that way is intentional.
 
 **The first build takes ten minutes or more.** Tauri compiles a large dependency
-tree from source, and `cargo install tauri-cli` is itself a full build. It is not
+tree from source, and `cargo install tauri-cli --locked --version 2.11.4` is itself a full build. It is not
 hung. Later builds are seconds.
 
 ## Before you open a pull request
@@ -50,12 +50,28 @@ git diff --check
 CI runs the same commands. If you touched anything in `renderer/`, also run:
 
 ```bash
-npm install --no-save playwright && npx playwright install chromium
+npm ci --prefix tools/browser --ignore-scripts
+node tools/browser/node_modules/playwright/cli.js install chromium
 npm run check:layout
 ```
 
-Playwright is not a project dependency. It is installed on demand for this check
-and by its own CI job, so building and running the app stays dependency-free.
+Playwright and its transitive dependencies are locked in `tools/browser`, separate
+from the shipped app. The check loads that installation explicitly and refuses a
+version mismatch. CI uses the same install commands (with browser OS dependencies).
+`PLAYWRIGHT_EXECUTABLE_PATH` can select an already installed browser for local
+checks; record that browser/version as separate evidence from pinned Chromium.
+
+`npm run check` also enforces the reviewed action/tool pins in
+`scripts/tooling-pins.json`. For updates, resolve commit IDs against the original
+action repositories, review changes, update the pins/version files and browser
+lock together, and validate builds. Dependabot proposes updates; it does not
+approve or merge them. Do not replace pins with floating tags to get a check green.
+
+Persistence tests include a subprocess that exits at real storage checkpoints.
+The ignored child test is invoked by the parent crash matrix, not a skipped safety
+scenario. Hooks and their environment handling are compiled only with `cfg(test)`;
+no production environment variable can activate them. These tests cover process
+termination and injected I/O failures, not physical power loss or all OS locks.
 
 ## How the code is organised
 

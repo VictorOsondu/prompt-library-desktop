@@ -1,0 +1,1 @@
+{"identifier": "com.promptlibrary.desktop", "version": "1.0.0", "strict_codesign_exit_code": 0, "dmg_sha256": "b54bbf5b99d8bb3df58fa75b27173d49d5879f63836f0d015dd13a58210791dc", "mounted_resources_match_app": true, "mount_detached": true}

@@ -1,0 +1,24 @@
+
+> prompt-library-desktop@1.0.0 check:layout
+> node scripts/check-layout.mjs
+
+   800px  header overflow 0px  search 204px  button 139px  ok
+   900px  header overflow 0px  search 152px  button 139px  ok
+  1000px  header overflow 0px  search 228px  button 139px  ok
+  1100px  header overflow 0px  search 284px  button 139px  ok
+  1280px  header overflow 0px  search 327px  button 139px  ok
+  1440px  header overflow 0px  search 328px  button 139px  ok
+  1920px  header overflow 0px  search 327px  button 139px  ok
+node:internal/modules/run_main:107
+    triggerUncaughtException(
+    ^
+
+page.evaluate: Error: {"writes":0,"name":"Concurrency checkKeep my prompt and images safe.","text":"","mode":"prompt","saving":false,"error":"Add the instructions you want to save.","api":true}
+    at eval (eval at evaluate (:311:30), <anonymous>:2:40)
+    at UtilityScript.evaluate (<anonymous>:313:16)
+    at UtilityScript.<anonymous> (<anonymous>:1:44)
+    at <repo>/scripts/check-layout.mjs:198:12 {
+  log: []
+}
+
+Node.js v24.22.2

@@ -73,10 +73,10 @@
   <div class="app-background" id="appBackground" aria-hidden="true"></div>
 
   <!-- ─── Settings Panel Overlay ─── -->
-  <div class="settings-overlay" id="settingsOverlay">
+  <div class="settings-overlay" id="settingsOverlay" inert aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
     <div class="settings-panel">
       <div class="settings-header">
-        <h2>Settings</h2>
+        <h2 id="settingsTitle">Settings</h2>
         <button class="settings-close" id="settingsClose" aria-label="Close settings">
           <svg viewBox="0 0 12 12" width="12" height="12">
             <line x1="2.5" y1="2.5" x2="9.5" y2="9.5" stroke="currentColor" stroke-width="1.5" />
@@ -93,8 +93,9 @@
             </svg>
             Quick Save Shortcut
           </div>
+          <p id="shortcutStatus" class="operations-status" role="status" aria-live="polite">Checking shortcut availability…</p>
           <div class="settings-row">
-            <span class="settings-label">Current Shortcut</span>
+            <span class="settings-label">Saved Shortcut</span>
             <kbd class="shortcut-display" id="shortcutDisplay">Ctrl+Shift+S</kbd>
           </div>
           <div class="settings-row">
@@ -204,6 +205,7 @@
             </div>
           </div>
           <p class="library-backup-warning">Restoring replaces the current library. The app automatically saves a safety copy first.</p>
+          <button class="btn-secondary retained-open-btn" type="button">Manage Retained Copies</button>
           <div class="library-health-row">
             <div>
               <div class="settings-media-title">Library health</div>
@@ -226,10 +228,27 @@
             <button class="btn-secondary library-health-btn library-reset-btn" id="resetLibraryBtn" type="button">Clear Library</button>
           </div>
           <p class="library-backup-warning">Clearing keeps a copy of your current library and attachments in the app's recovery folder, so nothing is deleted outright.</p>
+          <div class="library-health-row">
+            <div><div class="settings-media-title">Unused image cleanup</div>
+              <p id="cleanupStatus" class="operations-status" role="status" aria-live="polite">Checking cleanup status…</p></div>
+            <button id="retryCleanupBtn" class="btn-secondary library-health-btn" type="button">Retry Cleanup</button>
+          </div>
+        </div>
+        <div class="settings-group operations-help">
+          <details>
+            <summary>Help &amp; About</summary>
+            <p class="app-version-label">Prompt Library Desktop</p>
+            <p>Save reusable instructions with New Prompt. Use {{topic}} in a prompt to be asked for a topic when copying. Quick Save works while the app is running.</p>
+            <p>Back Up Library saves prompts and images together. Keep a copy on another drive. Restore a Backup replaces your library after a preview and safety copy. Clear Library also saves a recovery backup first.</p>
+            <p>The app works offline, with no account or telemetry. Local files and backups are not encrypted. Anyone with access to your computer account may read them.</p>
+            <p>Updates are installed manually. Back up your library before installing a verified newer version. Closing the window keeps the app running; use Quit from its menu bar or system tray icon to exit.</p>
+            <p>A support report contains version, platform, counts and operational status. Review it below before saving. Nothing is sent automatically.</p>
+            <button class="btn-secondary review-support-btn" type="button">Review Support Report</button>
+          </details>
         </div>
       </div>
       <div class="settings-footer">
-        <div class="settings-footer-note" id="settingsSaveState">Preview updates instantly. Save to keep it.</div>
+        <div class="settings-footer-note" id="settingsSaveState" role="status" aria-live="polite">Preview updates instantly. Save to keep it.</div>
         <div class="settings-footer-actions">
           <button class="btn-secondary settings-action-btn" id="settingsCancelBtn" type="button">Cancel</button>
           <button class="btn-primary settings-action-btn" id="settingsSaveBtn" type="button" disabled>Save Changes</button>
@@ -239,7 +258,7 @@
   </div>
 
   <!-- ─── Startup Recovery ─── -->
-  <div class="recovery-overlay" id="recoveryOverlay" role="dialog" aria-modal="true" aria-labelledby="recoveryTitle">
+  <div class="recovery-overlay" id="recoveryOverlay" inert aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="recoveryTitle">
     <div class="recovery-card">
       <div class="recovery-icon" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -257,9 +276,16 @@
       <div class="recovery-actions">
         <button class="btn-primary recovery-action" id="recoverAutomaticBtn" type="button">Use Latest Automatic Backup</button>
         <button class="btn-secondary recovery-action" id="recoverPortableBtn" type="button">Choose a Backup File</button>
+        <button class="btn-secondary recovery-action retained-open-btn" type="button">Choose a Retained Copy</button>
         <button class="btn-secondary recovery-action recovery-action--fresh" id="startFreshBtn" type="button">Start with an Empty Library</button>
       </div>
       <p class="recovery-footnote">Starting empty does not delete the damaged database or existing attachment files.</p>
+      <details class="operations-help"><summary>Help &amp; support</summary>
+        <p class="app-version-label">Prompt Library Desktop</p>
+        <p>Keep your original files and backup copies. A portable backup includes images; automatic recovery uses the latest usable local backup. If recovery fails, keep the app closed until you are ready to retry or ask for help.</p>
+        <p>You can review a private support report even while the library cannot open. It includes no prompt text, names, images, paths or error details. Nothing is sent automatically.</p>
+        <button class="btn-secondary review-support-btn" type="button">Review Support Report</button>
+      </details>
     </div>
   </div>
 
@@ -294,6 +320,10 @@
 
     <!-- Main Content -->
     <main class="main-content" id="mainContent">
+      <div class="operations-banner" id="operationsBanner" hidden>
+        <span id="operationsBannerText" role="status" aria-live="polite"></span>
+        <button id="operationsSettingsBtn" class="btn-secondary" type="button">Open Settings</button>
+      </div>
       <div class="main-header">
         <div class="main-header-left">
           <button class="btn-icon sidebar-expand-btn" id="sidebarExpandBtn" title="Show sidebar" aria-label="Show sidebar">
@@ -477,7 +507,7 @@
   </div>
 
   <!-- ─── Image Lightbox ─── -->
-  <div class="lightbox-overlay" id="lightboxOverlay">
+  <div class="lightbox-overlay" id="lightboxOverlay" role="dialog" aria-modal="true" aria-label="Image preview" tabindex="-1">
     <button class="lightbox-close" id="lightboxClose" aria-label="Close image preview">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
         stroke-linejoin="round">
@@ -489,12 +519,13 @@
   </div>
 
   <!-- ─── Toast ─── -->
-  <div class="toast" id="toast">
+  <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-      stroke-linejoin="round">
-      <polyline points="20 6 9 17 4 12" />
+      stroke-linejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 11v6M12 7h.01" />
     </svg>
-    <span id="toastMessage">Copied to clipboard!</span>
+    <span id="toastMessage"></span>
   </div>
 
   <!-- ─── Confirm Dialog ─── -->
@@ -556,6 +587,37 @@
   <script src="escape.js" defer></script>
   <script src="templates.js" defer></script>
   <script src="onboarding.js" defer></script>
+  <div class="support-overlay" id="supportOverlay" role="dialog" aria-modal="true" aria-labelledby="supportTitle" aria-describedby="supportDisclosure">
+    <div class="support-card">
+      <h2 id="supportTitle">Review support report</h2>
+      <p id="supportDisclosure">Only app version, platform, library counts and operational status are included. No prompt text, names, tags, images, clipboard contents, paths, error details or custom shortcut keys are included. Nothing is sent. Save a copy only if you want to share it yourself.</p>
+      <label for="supportReportPreview">Exact report to save</label>
+      <textarea id="supportReportPreview" readonly spellcheck="false" rows="12"></textarea>
+      <p id="supportReportStatus" role="status" aria-live="polite"></p>
+      <div class="support-actions">
+        <button id="supportCancelBtn" class="support-action support-action-secondary" type="button">Cancel</button>
+        <button id="supportSaveBtn" class="support-action support-action-primary" type="button" disabled>Save a Copy</button>
+      </div>
+    </div>
+  </div>
+  <div id="retainedOverlay" class="retained-overlay" role="dialog" aria-modal="true" aria-labelledby="retainedTitle" aria-describedby="retainedDescription">
+    <div class="retained-card">
+      <h2 id="retainedTitle" tabindex="-1">Retained library copies</h2>
+      <p id="retainedDescription">Find local backups, originals from an older version and copies kept before clearing, restoring or recovering. Preview verifies a copy before you choose to replace your library. Dates below are file modification dates.</p>
+      <p>Automatic backups rotate to the newest ten after a complete snapshot succeeds. Starting fresh from recovery keeps existing automatic backups outside that rotation. Other copies stay until you explicitly remove them. The original older-library file is protected from removal here. Use Keep Current Copy to save another complete local recovery backup without replacing your library. Removal keeps at least one verified complete portable recovery copy outside automatic rotation; another copy may contain different data.</p>
+      <p id="retainedStatus" role="status" aria-live="polite"></p>
+      <div id="retainedList"></div>
+      <div class="retained-actions" id="retainedControls">
+        <button id="retainedKeepBtn" class="support-action support-action-primary" type="button">Keep Current Copy</button>
+        <button id="retainedRefreshBtn" class="support-action support-action-secondary" type="button">Refresh List</button>
+        <button id="retainedCloseBtn" class="support-action support-action-secondary" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+  <script src="recovery.js" defer></script>
+  <script src="operations.js" defer></script>
+  <script src="drafts.js" defer></script>
+  <script src="media.js" defer></script>
   <script src="app.js" defer></script>
 </body>
 

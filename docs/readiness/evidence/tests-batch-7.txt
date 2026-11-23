@@ -1,0 +1,200 @@
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> prompt-library-desktop@1.0.0 test
+> node --test renderer/*.test.js scripts/*.test.mjs && cargo test --locked --manifest-path src-tauri/Cargo.toml
+
+✔ an editor snapshot survives later library row and array changes (2.722333ms)
+✔ folder confirmation keeps the reviewed scope when Quick Save adds another prompt (0.362833ms)
+✔ escapes the characters that open a tag (1.848417ms)
+✔ escapes quotes so a value cannot terminate an attribute (0.399708ms)
+✔ escapes single quotes and backticks (0.182709ms)
+✔ escapes ampersands before the entities it introduces (0.158ms)
+✔ renders nullish input as an empty string (0.161709ms)
+✔ preview queue bounds concurrency, skips obsolete work and suppresses late results (2.722417ms)
+✔ queue limit and decoder failures settle without blocking later previews (3.018209ms)
+✔ a completely empty library gets a first-prompt welcome (0.482375ms)
+✔ an empty search result is distinct from an empty folder (0.103667ms)
+✔ the first prompt editor uses explicit guidance (0.133209ms)
+✔ offers the starter pack only on first run (0.088583ms)
+✔ shortcut status distinguishes preference conflicts, unavailable and uncertain registration (1.464042ms)
+✔ health checks never call missing, damaged or backup-degraded libraries healthy (0.351208ms)
+✔ quick save accepts one submission while pending and waiting to close (3.667ms)
+✔ failed quick save retains the draft, reports failure, and allows retry (1.084916ms)
+✔ retained copy guidance separates validation from forensic material and requires explicit images (1.018ms)
+✔ only validated summaries are described as complete and missing images remain explicit (0.409958ms)
+✔ extracts unique variables in reading order (1.524459ms)
+✔ fills every occurrence while preserving unrecognized brace syntax (0.128916ms)
+✔ formats technical-looking variable names as readable labels (0.3545ms)
+✔ dependency policy rejects vulnerability findings and incomplete reports (2.376667ms)
+✔ known soundness reviews depend on platform absence and disabled features (0.286625ms)
+✔ warning reviews match exact IDs, kinds, packages and versions (0.227333ms)
+✔ maintenance reviews expire and cannot silently span invalid or extended dates (0.136375ms)
+✔ security floors, patched Tokio branches and known yanked versions are enforced (0.505458ms)
+✔ workflow gate rejects mutable or unreviewed action identities and floating installers (2.484ms)
+✔ browser gate rejects a mismatched transitive version or missing integrity (0.203792ms)
+✔ release tooling gate requires both the pinned CLI installation and Cargo lock enforcement (0.394292ms)
+✔ audit tooling is accepted only with its exact locked version (0.205166ms)
+✔ source identity includes pending code changes and excludes unrelated user files and generated evidence (462.407583ms)
+✔ writes the SHA-256 of the sole installer and rejects ambiguous builds (6.636917ms)
+ℹ tests 33
+ℹ suites 0
+ℹ pass 33
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 679.970541
+   Compiling prompt-library v1.0.0 (<repo>/src-tauri)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 35s
+     Running unittests src/lib.rs (src-tauri/target/debug/deps/prompt_library_lib-45c02ee04abeb6ef)
+
+running 134 tests
+test attachments::tests::animation_pixel_budget_is_cumulative_and_empty_animations_are_rejected ... ok
+test archive_safety::tests::accepts_writer_output_and_enforces_entry_and_file_size_boundaries ... ok
+test archive_safety::tests::accepts_zip64_directory_and_rejects_oversized_zip64_count_before_decoding ... ok
+test archive_safety::tests::rejects_duplicates_that_the_zip_decoder_hides ... ok
+test archive_safety::tests::rejects_overreported_and_underreported_directory_counts ... ok
+test attachments::tests::decoded_image_cache_is_bounded_and_duplicate_hits_do_not_grow_it ... ok
+test attachments::tests::rejects_an_image_whose_contents_do_not_match_its_extension ... ok
+test attachments::tests::rejects_files_that_only_claim_to_be_images ... ok
+test attachments::tests::rejects_windows_device_stream_and_drive_paths_on_every_platform ... ok
+test attachments::tests::rejects_corrupt_later_frames_without_touching_existing_attachments ... ok
+test attachments::tests::incomplete_cleanup_scan_preserves_every_attachment ... ok
+test attachments::tests::cleanup_removes_orphans_but_preserves_shared_references ... ok
+test attachments::tests::cached_valid_bytes_still_require_correct_extension_hash_and_unchanged_content ... ok
+test attachments::tests::accepts_complete_animations_and_rejects_frames_over_the_limit_in_all_supported_formats ... ok
+test attachments::tests::linked_or_replaced_image_directory_never_changes_foreign_files ... ok
+test bounded_io::tests::accepts_exact_limit_and_stops_a_reader_that_exceeds_its_declared_size ... ok
+test attachments::tests::stores_valid_images_by_hash_and_deduplicates_them ... ok
+test clipboard_tests::accepts_valid_rgba_dimensions ... ok
+test backup_selection::tests::capture_enforces_exact_byte_limit_and_preserves_source_on_failure ... ok
+test clipboard_tests::rejects_oversized_or_incomplete_clipboard_images_before_encoding ... ok
+test edits::tests::folder_rename_requires_the_original_name_and_keeps_its_prompts ... ok
+test edits::tests::folder_confirmation_cannot_delete_a_new_quick_save_or_renamed_scope ... ok
+test edits::tests::stale_prompt_deletion_does_not_remove_a_changed_row ... ok
+test attachments::tests::repairs_a_corrupted_content_addressed_file ... ok
+test edits::tests::stale_prompt_update_preserves_the_newer_row_and_current_update_preserves_untouched_fields ... ok
+test bounded_io::tests::oversized_file_and_failed_reads_preserve_original_bytes ... ok
+test backup_selection::tests::startup_cleanup_removes_only_owned_abandoned_files ... ok
+test backup_selection::tests::confirmed_copy_stays_stable_when_external_source_changes_and_is_cleaned_on_drop ... ok
+test mutation_safety_tests::cancellation_releases_only_the_matching_restore_selection ... ok
+test mutation_safety_tests::cleanup_retry_clears_warning_only_after_a_complete_scan_and_blocks_during_recovery ... ok
+test mutation_safety_tests::failed_save_and_reload_require_recovery_and_preserve_damaged_bytes ... ok
+test image_previews::tests::attachment_symlink_is_rejected_without_touching_its_target ... ok
+test mutation_safety_tests::failed_transaction_reloads_committed_state_and_keeps_library_usable ... ok
+test image_previews::tests::failures_preserve_originals_and_never_return_unverified_content ... ok
+test mutation_safety_tests::library_work_runs_off_the_calling_thread ... ok
+test mutation_safety_tests::committed_readers_wait_for_failed_mutation_to_reload_previous_data ... ok
+test operations::tests::actual_shortcut_is_distinct_from_the_saved_preference ... ok
+test operations::tests::failed_old_release_rolls_back_new_registration_and_reports_uncertainty_if_needed ... ok
+test operations::tests::registration_conflict_preserves_the_working_shortcut ... ok
+test operations::tests::successful_replacement_keeps_only_the_new_registration ... ok
+test restore_selection_tests::changing_a_previewed_backup_changes_its_digest ... ok
+test starter::tests::adding_twice_does_not_duplicate_anything ... ok
+test starter::tests::adds_every_starter_prompt_to_an_empty_library ... ok
+test starter::tests::every_prompt_is_valid_for_storage ... ok
+test starter::tests::every_prompt_uses_at_least_one_variable ... ok
+test starter::tests::exceeding_folder_limit_does_not_partially_merge_starters ... ok
+test mutation_safety_tests::failed_restore_rollback_blocks_commands_until_restart_recovery ... ok
+test clipboard_tests::encoded_clipboard_image_cannot_grow_past_the_image_limit ... ok
+test starter::tests::merges_into_a_folder_the_user_already_has ... ok
+test starter::tests::never_overwrites_a_prompt_the_user_has_edited ... ok
+test starter::tests::prompt_names_are_unique_within_a_folder ... ok
+test mutation_safety_tests::recovery_blocks_changes_and_attachment_cleanup ... ok
+test starter::tests::exceeding_prompt_limit_does_not_partially_merge_starters ... ok
+test mutation_safety_tests::rejected_backup_keeps_healthy_library_usable ... ok
+test storage::compatibility_tests::failed_migration_of_independent_old_sqlite_preserves_database_and_legacy_bytes ... ok
+test storage::compatibility_tests::bundled_sqlite_is_patched_and_reads_and_writes_an_independent_older_database ... ok
+test storage::crash_tests::persistence_crash_child ... ignored, subprocess fixture; invoked only by persistence crash matrix
+test mutation_safety_tests::retained_removal_requires_the_review_token_and_cannot_remove_an_arbitrary_path ... ok
+test image_previews::tests::stored_and_legacy_previews_are_static_bounded_and_preserve_originals ... ok
+test storage::compatibility_tests::independent_format_one_zip_restores_and_truncated_input_preserves_the_library ... ok
+test storage::crash_tests::recovery_copies_read_only_images_using_a_writable_destination_handle ... ok
+test storage::crash_tests::failed_rollback_keeps_journal_and_originals_until_restart_reconciliation ... ok
+test storage::crash_tests::attachment_preservation_failures_leave_originals_and_no_partial_recovery_copy ... ok
+test storage::performance_tests::measure_storage_workloads ... ignored, release-profile performance probe; run explicitly with --ignored --nocapture
+test attachments::tests::accelerated_sha256_matches_independent_vectors_at_block_and_file_boundaries ... ok
+test storage::crash_tests::unexpected_attachment_entries_stop_replacement_without_discarding_originals ... ok
+test storage::crash_tests::subprocess_sqlite_transaction_crashes_roll_back_deleted_rows ... ok
+test storage::recovery_inventory::preservation_edges::failed_delete_keeps_visible_interrupted_material_and_incomplete_backups_do_not_satisfy_guard ... ok
+test storage::crash_tests::subprocess_retention_interruption_keeps_recovery_material_discoverable ... ok
+test storage::recovery_inventory::tests::image_removal_preserves_live_images_and_failed_complete_scan_disables_actions ... ok
+test storage::recovery_inventory::before_restore_location_tests::actual_before_restore_copies_are_discoverable_non_rotating_and_safely_removable ... ok
+test storage::recovery_inventory::preservation_edges::preserved_images_are_explicit_and_damaged_live_files_are_reported_missing ... ok
+test storage::recovery_inventory::kept_copy_tests::kept_current_copy_is_complete_independent_of_rotation_and_failure_preserves_live_data ... ok
+test storage::recovery_inventory::tests::inventory_counts_owned_files_without_touching_unknown_or_live_files ... ok
+test storage::recovery_inventory::tests::legacy_conversion_validates_envelope_and_preserves_originals ... ok
+test storage::recovery_inventory::tests::links_directory_substitution_and_unsafe_paths_cannot_reach_other_files ... ok
+test storage::recovery_inventory::tests::original_migration_source_can_be_prepared_but_never_removed ... ok
+test storage::recovery_inventory::tests::pending_restore_and_missing_independent_backup_block_removal ... ok
+test storage::recovery_inventory::tests::raw_database_conversion_requires_explicit_image_choice_and_never_edits_original ... ok
+test storage::recovery_inventory::tests::removal_failure_and_interrupted_removal_preserve_reviewed_files ... ok
+test storage::recovery_inventory::tests::removal_keeps_last_independent_complete_source_and_requires_unchanged_review ... ok
+test storage::recovery_inventory::tests::selected_portable_copy_uses_existing_preview_and_preserves_source_on_restore_failure ... ok
+test storage::schema_validation::tests::canonical_schema_preserves_literal_whitespace_and_additional_clauses ... ok
+test storage::recovery_inventory::tests::unsupported_raw_schema_is_rejected_before_row_counts_and_preserves_both_libraries ... ok
+test storage::schema_tests::folder_index_migration_is_versioned_idempotent_and_preserves_all_library_fields ... ok
+test storage::schema_tests::failed_index_migration_rolls_back_schema_and_original_database_bytes ... ok
+test storage::schema_validation::tests::recursive_views_and_changed_constraints_fail_before_library_queries ... ok
+test storage::schema_validation::tests::sqlite_limits_bound_sql_without_rejecting_legitimate_bound_prompt_text ... ok
+test storage::schema_validation::tests::read_budget_bounds_total_text_before_loading_and_preserves_original_bytes ... ok
+test storage::tests::batched_load_keeps_folder_prompt_tag_and_image_order ... ok
+test storage::schema_validation::tests::incomplete_future_and_executable_schemas_are_rejected_without_repairing_files ... ok
+test storage::tests::creates_a_versioned_automatic_backup ... ok
+test storage::tests::automatic_backup_restores_an_attachment_removed_from_the_live_library ... ok
+test storage::tests::export_never_moves_an_existing_directory_to_replace_it_with_a_backup ... ok
+test storage::tests::durable_save_survives_automatic_backup_failure_and_reports_degraded_health ... ok
+test storage::tests::export_rejects_case_alias_models_without_replacing_previous_backup ... ok
+test storage::tests::failed_clear_backup_preserves_database_and_attachments ... ok
+test storage::tests::clear_safety_backup_is_restorable_after_reset_and_outside_rotation ... ok
+test storage::tests::failed_startup_restore_keeps_the_damaged_database_in_place ... ok
+test storage::tests::failed_startup_restore_commit_puts_the_damaged_database_back ... ok
+test storage::tests::health_decodes_referenced_images_and_preserves_damaged_files ... ok
+test storage::tests::health_warns_when_snapshot_files_are_unusable ... ok
+test storage::crash_tests::subprocess_reset_and_migration_crashes_preserve_originals ... ok
+test storage::tests::health_reports_database_size_backups_and_missing_attachments ... ok
+test storage::tests::export_accounts_for_zip_overhead_and_preserves_existing_destination_on_failure ... ok
+test storage::tests::initializes_and_round_trips_a_library ... ok
+test storage::tests::interrupted_recovery_does_not_initialize_an_empty_library ... ok
+test storage::tests::hostile_archive_corpus_preserves_live_database_and_images ... ok
+test storage::tests::incomplete_backup_needs_an_explicit_restore_choice ... ok
+test storage::tests::migrates_legacy_json_without_deleting_it ... ok
+test storage::tests::old_json_backup_is_only_offered_when_its_images_are_still_valid ... ok
+test storage::tests::invalid_cosmetic_values_cannot_make_a_successful_backup_unrestorable ... ok
+test storage::tests::missing_database_never_reinitializes_over_prior_library_material ... ok
+test storage::tests::portable_restore_rejects_markup_in_identifiers_colors_and_attachment_names ... ok
+test storage::crash_tests::injected_restore_and_reset_failures_roll_back_without_losing_bytes ... ok
+test storage::tests::recovery_copies_attachments_without_removing_the_originals ... ok
+test storage::tests::portable_restore_rejects_unsafe_attachment_paths ... ok
+test storage::tests::refuses_a_corrupted_database_without_overwriting_it ... ok
+test storage::tests::refuses_invalid_legacy_json_and_preserves_the_source ... ok
+test storage::tests::refuses_a_database_with_broken_folder_relationships ... ok
+test storage::tests::portable_backup_round_trip_includes_attachments_and_makes_a_safety_copy ... ok
+test storage::tests::rejects_oversized_import_relationships_before_replacing_data ... ok
+test storage::tests::recovers_from_the_latest_valid_automatic_backup_and_preserves_corruption ... ok
+test support::tests::diagnostics_exclude_private_library_fields_and_shortcut_values ... ok
+test support::tests::recovery_report_never_claims_placeholder_data_is_an_empty_library ... ok
+test support::tests::report_cannot_overwrite_library_data_or_directories ... ok
+test support::tests::report_round_trip_and_failed_writes_preserve_previous_files ... ok
+test storage::tests::restore_stops_if_current_library_cannot_be_backed_up_completely ... ok
+test storage::tests::successful_startup_restore_preserves_the_damaged_database ... ok
+test storage::tests::interrupted_portable_restore_rolls_back_at_every_commit_boundary ... ok
+test storage::tests::recovery_protects_automatic_copies_even_when_renaming_is_interrupted ... ok
+test storage::tests::save_over_aggregate_read_limit_rolls_back_and_keeps_original_backup ... ok
+test storage::crash_tests::subprocess_restore_crashes_recover_a_complete_old_or_new_library ... ok
+test storage::recovery_inventory::inventory_limit_tests::incomplete_over_limit_inventory_is_rejected_without_changing_any_files ... ok
+
+test result: ok. 132 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 4.35s
+
+     Running unittests src/main.rs (src-tauri/target/debug/deps/prompt_library-d88569993c290974)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests prompt_library_lib
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

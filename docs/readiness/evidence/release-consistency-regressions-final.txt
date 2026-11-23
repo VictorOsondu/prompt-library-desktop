@@ -1,0 +1,25 @@
+✔ assembled installers verify against exact checksum manifests and lockfile (7.894708ms)
+✔ assembly refuses altered bytes, missing installers and additional uploaded files (8.522292ms)
+✔ assembly refuses unsafe manifests and wrong version or architecture (16.394458ms)
+✔ assembly refuses symlinked installers and symlinked metadata (4.485792ms)
+✔ assembly refuses empty or malformed inventories and unrelated or failing audits (27.577959ms)
+✔ assembly refuses missing or mixed release source records even when installers and lock hashes match (7.149167ms)
+✔ workflow gate rejects mutable or unreviewed action identities and floating installers (2.414709ms)
+✔ browser gate rejects a mismatched transitive version or missing integrity (0.187667ms)
+✔ release tooling gate requires both the pinned CLI installation and Cargo lock enforcement (0.348334ms)
+✔ audit tooling is accepted only with its exact locked version (0.124542ms)
+✔ release graph cannot regress to independent tag checkouts or omit remote-tag checks (13.3995ms)
+✔ source resolution selects exact lightweight or annotated tag bytes rather than workflow checkout version (643.902084ms)
+✔ resolution rejects moved push tags, off-main commits, invalid inputs and version mismatch (679.447875ms)
+✔ source records bind version, commit, tag object and exact lock bytes (236.460917ms)
+✔ remote verification peels annotated tags and checks lightweight references without branch ambiguity (0.843959ms)
+✔ remote verification fails closed for moved/deleted tags, wrong objects, cycles and API errors (0.279917ms)
+✔ resolve CLI emits immutable output and refuses to overwrite a prior source record (427.658417ms)
+ℹ tests 17
+ℹ suites 0
+ℹ pass 17
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2091.546084

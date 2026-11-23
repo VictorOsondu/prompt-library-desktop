@@ -1,0 +1,5 @@
+    Updating crates.io index
+    Updating libc v0.2.182 -> v0.2.191
+    Updating mio v1.1.1 -> v1.2.4
+    Updating tokio v1.50.0 -> v1.54.1
+note: pass `--verbose` to see 186 unchanged dependencies behind latest

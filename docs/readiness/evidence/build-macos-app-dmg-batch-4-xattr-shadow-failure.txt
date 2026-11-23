@@ -1,0 +1,10 @@
+
+> prompt-library-desktop@1.0.0 build
+> cargo tauri build --ci --bundles app,dmg -- --locked
+
+        Info Looking up installed tauri packages to check mismatched versions...
+   Compiling prompt-library v1.0.0 (<repo>/src-tauri)
+    Finished `release` profile [optimized] target(s) in 2m 32s
+       Built application at: <repo>/src-tauri/target/release/prompt-library
+    Bundling Prompt Library Desktop.app (<repo>/src-tauri/target/release/bundle/macos/Prompt Library Desktop.app)
+       Error failed to bundle project: failed to remove extra attributes from app bundle: `failed to run xattr`

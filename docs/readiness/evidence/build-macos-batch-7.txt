@@ -1,0 +1,53 @@
+
+> prompt-library-desktop@1.0.0 build
+> cargo tauri build --ci --bundles app,dmg -- --locked
+
+        Info Looking up installed tauri packages to check mismatched versions...
+   Compiling objc2-exception-helper v0.1.1
+   Compiling libsqlite3-sys v0.39.1
+   Compiling sha2-asm v0.6.4
+   Compiling objc2 v0.6.4
+   Compiling sha2 v0.10.9
+   Compiling block2 v0.6.2
+   Compiling objc2-core-foundation v0.3.2
+   Compiling dispatch2 v0.3.1
+   Compiling objc2-foundation v0.3.2
+   Compiling objc2-core-graphics v0.3.2
+   Compiling objc2-app-kit v0.3.2
+   Compiling objc2-web-kit v0.3.2
+   Compiling tao v0.34.6
+   Compiling muda v0.17.1
+   Compiling window-vibrancy v0.6.0
+   Compiling global-hotkey v0.7.0
+   Compiling arboard v3.6.1
+   Compiling rfd v0.16.0
+   Compiling tauri-runtime v2.10.1
+   Compiling wry v0.54.2
+   Compiling tray-icon v0.21.3
+   Compiling tauri-runtime-wry v2.10.1
+   Compiling tauri v2.10.3
+   Compiling rusqlite v0.41.1
+   Compiling tauri-plugin-fs v2.4.5
+   Compiling tauri-plugin-clipboard-manager v2.3.2
+   Compiling tauri-plugin-autostart v2.5.1
+   Compiling tauri-plugin-single-instance v2.4.3
+   Compiling tauri-plugin-global-shortcut v2.3.1
+   Compiling tauri-plugin-dialog v2.6.0
+   Compiling prompt-library v1.0.0 (<repo>/src-tauri)
+    Finished `release` profile [optimized] target(s) in 1m 42s
+       Built application at: <repo>/src-tauri/target/release/prompt-library
+    Bundling Prompt Library Desktop.app (<repo>/src-tauri/target/release/bundle/macos/Prompt Library Desktop.app)
+     Signing with identity "-"
+Signing with identity "-"
+Signing <repo>/src-tauri/target/release/bundle/macos/Prompt Library Desktop.app/Contents/MacOS/prompt-library
+<repo>/src-tauri/target/release/bundle/macos/Prompt Library Desktop.app/Contents/MacOS/prompt-library: replacing existing signature
+Signing with identity "-"
+Signing <repo>/src-tauri/target/release/bundle/macos/Prompt Library Desktop.app
+<repo>/src-tauri/target/release/bundle/macos/Prompt Library Desktop.app: replacing existing signature
+        Warn skipping app notarization, no APPLE_ID & APPLE_PASSWORD & APPLE_TEAM_ID or APPLE_API_KEY & APPLE_API_ISSUER & APPLE_API_KEY_PATH environment variables found
+    Bundling Prompt Library Desktop_1.0.0_aarch64.dmg (<repo>/src-tauri/target/release/bundle/dmg/Prompt Library Desktop_1.0.0_aarch64.dmg)
+     Running bundle_dmg.sh
+    Finished 2 bundles at:
+        <repo>/src-tauri/target/release/bundle/macos/Prompt Library Desktop.app
+        <repo>/src-tauri/target/release/bundle/dmg/Prompt Library Desktop_1.0.0_aarch64.dmg
+

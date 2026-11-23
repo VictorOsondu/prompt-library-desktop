@@ -1,0 +1,9 @@
+{
+  "download_url": "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0.22.2/cargo-audit-aarch64-apple-darwin-v0.22.2.tgz",
+  "archive_sha256": "ec7ca4263769593df4d909be85b94a6b79efa2897be5d2bb8ebd516e823175af",
+  "binary_sha256": "33fbe81adca1b794f4ffe98574d59b0ebe6fcfdb310976fafed98a094c795111",
+  "binary": "/private/tmp/prompt-library-audit-tool-w1s_z937/cargo-audit",
+  "version": "cargo-audit 0.22.2",
+  "provenance": "Archive digest verified against official GitHub RustSec release API metadata before execution.",
+  "recorded_utc": "2026-11-10T00:51:45.242670+00:00"
+}

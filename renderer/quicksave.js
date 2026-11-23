@@ -30,8 +30,9 @@ async function invoke(cmd, args) {
         }
         await new Promise(resolve => setTimeout(resolve, 100));
     }
-    console.error('Tauri API not available for command:', cmd);
-    return null;
+    const error = new Error('The app is not ready. Your prompt has not been saved. Please try again.');
+    showQuickSaveMessage(error.message, true);
+    throw error;
 }
 
 // ─── DOM ────────────────────────────────────────────────────────
@@ -39,6 +40,7 @@ const qsFolder = document.getElementById('qsFolder');
 const qsName = document.getElementById('qsName');
 const qsText = document.getElementById('qsText');
 const qsSave = document.getElementById('qsSave');
+const qsSaveLabel = document.getElementById('qsSaveLabel');
 const qsCancel = document.getElementById('qsCancel');
 const qsClose = document.getElementById('qsClose');
 const qsToast = document.getElementById('qsToast');
@@ -88,11 +90,13 @@ async function init() {
     }
 
     // Auto-focus the prompt text directly
-    setTimeout(() => qsText.focus(), 150);
+    if (!document.activeElement || document.activeElement === document.body) qsText.focus();
 }
 
 // ─── Save ───────────────────────────────────────────────────────
+let saveInProgress = false;
 async function savePrompt() {
+    if (saveInProgress) return;
     const folderId = qsFolder.value;
     const text = qsText.value.trim();
     // Name is optional - auto-generate from text if empty
@@ -112,23 +116,35 @@ async function savePrompt() {
     // Remember the folder for next time
     localStorage.setItem('qs_last_folder', folderId);
 
-    await invoke('create_prompt', {
-        folderId: folderId,
-        name: name,
-        text: text,
-        tags: [],
-        images: [],
-    });
+    saveInProgress = true;
+    qsSaveLabel.textContent = 'Saving...';
+    [qsFolder, qsName, qsText, qsSave, qsCancel, qsClose].forEach(control => { control.disabled = true; });
+    try {
+        await invoke('create_prompt', {
+            folderId: folderId,
+            name: name,
+            text: text,
+            tags: [],
+            images: [],
+        });
 
-    // Show success toast then close
-    showQuickSaveMessage('Saved');
-    setTimeout(async () => {
-        await invoke('close_quicksave');
-    }, 600);
+        // Show success toast then close
+        qsSaveLabel.textContent = 'Saved';
+        showQuickSaveMessage('Saved');
+        setTimeout(async () => {
+            await invoke('close_quicksave');
+        }, 600);
+    } catch {
+        // invoke already shows the failure; leave the user's draft available.
+        saveInProgress = false;
+        qsSaveLabel.textContent = 'Save Prompt';
+        [qsFolder, qsName, qsText, qsSave, qsCancel, qsClose].forEach(control => { control.disabled = false; });
+    }
 }
 
 // ─── Close ──────────────────────────────────────────────────────
 async function closeWindow() {
+    if (saveInProgress) return;
     await invoke('close_quicksave');
 }
 
@@ -148,4 +164,4 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ─── Boot ───────────────────────────────────────────────────────
-init();
+init().catch(() => { qsSave.disabled = true; });

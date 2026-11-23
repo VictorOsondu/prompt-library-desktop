@@ -8,9 +8,13 @@
     "build": "cargo tauri build",
     "build:debug": "cargo tauri build --debug",
     "test": "node --test renderer/*.test.js scripts/*.test.mjs && cargo test --locked --manifest-path src-tauri/Cargo.toml",
-    "check": "node scripts/check-version.mjs && npm run check:css && cargo fmt --check --manifest-path src-tauri/Cargo.toml && node --check renderer/escape.js && node --check renderer/templates.js && node --check renderer/onboarding.js && node --check renderer/app.js && node --check renderer/quicksave.js",
+    "check": "node scripts/check-version.mjs && node scripts/check-tooling.mjs && node --check scripts/check-dependency-policy.mjs && node --check scripts/check-release-assets.mjs && node --check scripts/release-source.mjs && node --check scripts/check-layout.mjs && node --check scripts/measure-storage.mjs && node --check scripts/measure-renderer.mjs && npm run check:css && cargo fmt --check --manifest-path src-tauri/Cargo.toml && node --check renderer/escape.js && node --check renderer/templates.js && node --check renderer/onboarding.js && node --check renderer/operations.js && node --check renderer/recovery.js && node --check renderer/drafts.js && node --check renderer/media.js && node --check renderer/app.js && node --check renderer/quicksave.js",
     "check:css": "node scripts/check-css-conflicts.mjs",
-    "check:layout": "node scripts/check-layout.mjs"
+    "check:layout": "node scripts/check-layout.mjs",
+    "measure:storage": "node scripts/measure-storage.mjs",
+    "measure:renderer": "node scripts/measure-renderer.mjs",
+    "readiness:snapshot": "node scripts/readiness-snapshot.mjs",
+    "audit:dependencies": "node scripts/check-dependency-policy.mjs"
   },
   "keywords": [
     "prompt",

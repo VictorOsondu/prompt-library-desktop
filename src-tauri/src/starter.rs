@@ -204,6 +204,15 @@ pub const STARTER_FOLDERS: &[StarterFolder] = &[
 /// Idempotent by folder name and prompt name, so adding twice does not create
 /// duplicates and never overwrites something the user has since edited. Returns
 /// how many prompts were actually added.
+pub fn merge_with_limits(data: &mut crate::AppData, now: &str) -> Result<usize, String> {
+    let mut candidate = data.clone();
+    let added = merge_into(&mut candidate.folders, now);
+    crate::storage::LibraryStorage::validate_and_normalize_data(&mut candidate)
+        .map_err(|error| error.to_string())?;
+    *data = candidate;
+    Ok(added)
+}
+
 pub fn merge_into(folders: &mut Vec<Folder>, now: &str) -> usize {
     let mut added = 0;
 
@@ -291,6 +300,44 @@ mod tests {
             .iter()
             .map(|folder| folder.prompts.len())
             .sum()
+    }
+
+    #[test]
+    fn exceeding_folder_limit_does_not_partially_merge_starters() {
+        let mut data = AppData {
+            folders: (0..crate::storage::MAX_IMPORTED_FOLDERS)
+                .map(|index| Folder {
+                    id: format!("folder-{index}"),
+                    name: format!("Folder {index}"),
+                    color: String::new(),
+                    prompts: vec![],
+                })
+                .collect(),
+            ..AppData::default()
+        };
+        let original = data.folders.clone();
+        assert!(merge_with_limits(&mut data, "2026-11-09T10:00:00Z").is_err());
+        assert_eq!(data.folders, original);
+    }
+
+    #[test]
+    fn exceeding_prompt_limit_does_not_partially_merge_starters() {
+        let mut data = AppData::default();
+        data.folders[0].prompts = (0..crate::storage::MAX_IMPORTED_PROMPTS)
+            .map(|index| Prompt {
+                id: format!("prompt-{index}"),
+                name: format!("Prompt {index}"),
+                text: "Keep my text".into(),
+                tags: vec![],
+                images: vec![],
+                created_at: "2026-11-09T10:00:00Z".into(),
+                updated_at: "2026-11-09T10:00:00Z".into(),
+                favorite: false,
+            })
+            .collect();
+        let original = data.folders.clone();
+        assert!(merge_with_limits(&mut data, "2026-11-09T10:00:00Z").is_err());
+        assert_eq!(data.folders, original);
     }
 
     #[test]

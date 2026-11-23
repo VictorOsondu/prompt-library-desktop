@@ -1,0 +1,27 @@
+✔ escapes the characters that open a tag (1.667958ms)
+✔ escapes quotes so a value cannot terminate an attribute (0.365875ms)
+✔ escapes single quotes and backticks (0.186958ms)
+✔ escapes ampersands before the entities it introduces (0.151625ms)
+✔ renders nullish input as an empty string (0.201459ms)
+✔ a completely empty library gets a first-prompt welcome (0.482583ms)
+✔ an empty search result is distinct from an empty folder (0.080916ms)
+✔ the first prompt editor uses explicit guidance (0.082375ms)
+✔ offers the starter pack only on first run (0.068667ms)
+✔ quick save accepts one submission while pending and waiting to close (5.591459ms)
+✔ failed quick save retains the draft, reports failure, and allows retry (0.748792ms)
+✔ extracts unique variables in reading order (2.0585ms)
+✔ fills every occurrence while preserving unrecognized brace syntax (0.636209ms)
+✔ formats technical-looking variable names as readable labels (0.644334ms)
+✔ workflow gate rejects mutable or unreviewed action identities and floating installers (1.736ms)
+✔ browser gate rejects a mismatched transitive version or missing integrity (0.164ms)
+✔ release tooling gate requires both the pinned CLI installation and Cargo lock enforcement (0.3415ms)
+✔ source identity includes pending code changes and excludes unrelated user files and generated evidence (210.018083ms)
+✔ writes the SHA-256 of the sole installer and rejects ambiguous builds (5.155375ms)
+ℹ tests 19
+ℹ suites 0
+ℹ pass 19
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 340.599375

@@ -1,0 +1,162 @@
+{
+  "schema_version": 1,
+  "recorded_utc": "2026-11-09T16:07:33.697565+00:00",
+  "candidate": {
+    "manifest": "source-batch-4.json",
+    "manifest_sha256": "9398d5361287d8327eefe0dd4049d80b6313afad40d791df8225638f5b6a844b",
+    "source_sha256": "0090b64378983afb9bfe33155e188a2a23dc1ab4e7990662a238f4bb5f12bd9a",
+    "git_revision": "247c1e6b5975694a755b3d11fba60565e21e9aff",
+    "dirty": true
+  },
+  "environment": {
+    "os": "26.6.2",
+    "architecture": "arm64",
+    "node": "24.22.2",
+    "rust": "rustc 1.96.0 (ac68faa20 2026-05-25)",
+    "tauri_cli": "2.11.4",
+    "playwright": "1.62.1",
+    "chrome": "156.0.8078.74",
+    "fixture_scope": "Browser backend stubs; Rust isolated temporary libraries and subprocesses. No live user library."
+  },
+  "decision": "Local implementation/checks and artifact integrity pass. Production distribution remains draft pending native/clean-machine/security/UAT gates.",
+  "test_counts": {
+    "node_tests_passed": 23,
+    "rust_tests_passed": 102,
+    "rust_child_fixture_ignored_by_parent_suite": 1,
+    "actual_subprocess_termination_scenarios": 28,
+    "new_retained_inventory_tests": 14
+  },
+  "checks": [
+    {
+      "command": "npm run check",
+      "exit_code": 0,
+      "log": "check-batch-4.txt",
+      "log_sha256": "b98195317508dd135ffd4f1356f4faa54d2747e3498de1a6396629047a8307f0"
+    },
+    {
+      "command": "npm test",
+      "exit_code": 0,
+      "log": "tests-batch-4.txt",
+      "log_sha256": "ebed1c3cadf78ca472a62596335157c9fae50f95b316b9d26755c975eb6ee4e1"
+    },
+    {
+      "command": "cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings",
+      "exit_code": 0,
+      "log": "clippy-batch-4.txt",
+      "log_sha256": "3a3c8e9bf5f643d5390ab646382f815bce14b674a87fd7cfc69707ec253a8c55"
+    },
+    {
+      "command": "npm run check:layout (approved Chrome launch; READINESS_EVIDENCE_PREFIX=batch-4-candidate)",
+      "exit_code": 0,
+      "log": "browser-batch-4.txt",
+      "log_sha256": "ea2e9d5c8a5ef8f3b64835d47e9f614f87edf5b1f75b2d3350866229979a0ac9"
+    },
+    {
+      "command": "npm run build -- --ci --bundles app,dmg -- --locked (approved outside sandbox; native xattr first on PATH)",
+      "exit_code": 0,
+      "log": "build-macos-app-dmg-batch-4.txt",
+      "log_sha256": "9dde38270f2ee551145d5195388850b0b36b774396d308b031d179809a9a2b60"
+    },
+    {
+      "command": "python3 inspect-macos-batch-4.py (approved read-only hdiutil mount and codesign verification)",
+      "exit_code": 0,
+      "log": "macos-inspection-batch-4.txt",
+      "log_sha256": "da3695ff1233dfeeae04c934a39c81078c5ee022e63e262e2e3b20d74cee1b1e"
+    },
+    {
+      "command": "Ruby YAML syntax: CI/release/Dependabot",
+      "exit_code": 0,
+      "log": "workflow-yaml-batch-4.txt",
+      "log_sha256": "6cddd5fd5fb1bf3ccfd60c29005fd249b5c08692afd82d43212e930ef2bad50b"
+    },
+    {
+      "command": "git diff --check",
+      "exit_code": 0,
+      "log": "diff-check-batch-4.txt",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "defects_addressed": [
+    "R-020",
+    "R-021",
+    "R-022"
+  ],
+  "fixtures": [
+    "Bounded inventory; recognized byte totals; unknown entries left untouched; over-limit scan fails without changing files",
+    "Portable retained-copy preview and staged restore; invalid archives preserve live/source bytes",
+    "Private raw database and older JSON conversion; explicit image source; damaged/missing image bytes omitted with incomplete confirmation; originals preserved",
+    "Before-restore copies produced by actual restore are discovered in backups/, survive rotation, and support guarded removal/interruption recovery",
+    "Keep Current Copy creates a complete non-rotating snapshot; missing image failure leaves the live DB unchanged",
+    "One-use removal token; arbitrary path/stale token refusal; changed content/removed independent backup/pending restore blocks removal",
+    "Last verified independent non-rotating source retained; incomplete or automatic-only backups do not satisfy the guard",
+    "Injected failure before move, after move and before delete preserves selected material; failed removal stays visible",
+    "Two actual child-process exits before/after quarantine remain discoverable after restart",
+    "Symlink/file/folder substitution and incomplete scans refuse operations; live images remain untouched",
+    "Browser literal filenames, explicit image pairing, complete/incomplete preview, cancel/failure/retry, actual workspace refresh and keeping a current copy",
+    "Browser keyboard focus/heading, minimum-height sticky controls and all previous support/editor/starter/recovery regressions"
+  ],
+  "artifact_inspection": {
+    "record": "macos-artifacts-batch-4.json",
+    "record_sha256": "39358445c73c56f1160b30839cefd87a54996afb45ba7347e9d91e747f7b8e42",
+    "script": "inspect-macos-batch-4.py",
+    "script_sha256": "527426da89342c7f72a51f08ac22cae811e626e6af8d73b07a57b2b06a4d8b44",
+    "dmg_sha256": "e73ab2e658d279855a4885981a3fb9acd3dbe88bff60d94d0f0ecf7f28ac51ee",
+    "strict_bundle_resources_exit_code": 0,
+    "read_only_mounted_resources_match_app": true,
+    "mount_detached": true,
+    "trust": "Ad hoc only; no verified publisher identity or notarization; not launched or installed"
+  },
+  "screenshots": [
+    {
+      "file": "support-report-batch-4-candidate-light.png",
+      "sha256": "6f46ba68a7c53c303c9b6afb331e16ae6f661edf78cc4003ee4cd330dd5058f7",
+      "scope": "Synthetic browser fixtures; inspected representative light/dark layouts and checked heading/close bounds"
+    },
+    {
+      "file": "support-report-batch-4-candidate-dark.png",
+      "sha256": "aae6624d6c7d252bb37e9d3e0793e09f524ba7d0e69da5f7b96b2a8f975faea4",
+      "scope": "Synthetic browser fixtures; inspected representative light/dark layouts and checked heading/close bounds"
+    },
+    {
+      "file": "retained-copies-batch-4-candidate-light.png",
+      "sha256": "f784ad065e8ea604e0b11f67d6ec1914a61710e781ceb97cc4023ce288b483b8",
+      "scope": "Synthetic browser fixtures; inspected representative light/dark layouts and checked heading/close bounds"
+    },
+    {
+      "file": "retained-copies-batch-4-candidate-dark.png",
+      "sha256": "dfeab449075865f0d44d3e2947003080bbf674e6089cb480c34538658af878d3",
+      "scope": "Synthetic browser fixtures; inspected representative light/dark layouts and checked heading/close bounds"
+    }
+  ],
+  "resolved_iteration_failures": [
+    "Clippy required is_none_or instead of a negated is_some_and.",
+    "Fixture background names were not content-addressed and were correctly normalized/rejected. Regressions now use actual stored image hashes.",
+    "Byte-preservation baseline was moved after unrelated successful saves.",
+    "Damaged raw image fixture now asserts established incomplete-export behavior: no damaged bytes archived and missing count requires explicit confirmation.",
+    "Initial app had an unsealed resource envelope; default macOS ad hoc signing and CI codesign verification fixed it. Pre-fix artifact record retained.",
+    "A Python xattr wrapper shadowed the native utility and did not support recursive flags. Native macOS tools first on task PATH fixed packaging.",
+    "Final storage cross-check found before-restore copies in backups/; discovery/removal and a ground-truth restore regression now cover this existing location."
+  ],
+  "historical_attempts": "Files named before-*-review, before-sealing, before-journal-stat-guard, before-restore-location-fix, unsealed and xattr-shadow-failure are intermediate evidence, not sign-off for this candidate.",
+  "not_verified": [
+    "Windows/Intel/minimum-macOS execution and fresh remote CI",
+    "Clean-machine installation/launch/upgrade/recovery/uninstall and Gatekeeper acceptance",
+    "Native dialogs, real shortcut/clipboard/tray/autostart/cross-window behavior",
+    "VoiceOver/Windows screen readers and native scaling/contrast",
+    "Fresh RustSec dependency audit and native offline traffic observation",
+    "Representative scale/performance/memory/disk budgets",
+    "Verified publisher signing, notarization and non-technical user trials"
+  ],
+  "remaining_repository_work": [
+    "Phase 5 performance baseline, access-path tuning and persistence/snapshot design",
+    "Phase 8 import merge/duplicate choices, undo and further modularization"
+  ],
+  "documented_limits": {
+    "inventory_entries": 4096,
+    "files_per_preserved_image_folder": 100000,
+    "prepared_or_removed_copy_bytes": 536870912,
+    "unknown_entries": "Counted but excluded from byte totals; never removed",
+    "completeness_counts": "Verified on selected preview; never inferred from filenames"
+  },
+  "scope": "No app launched/installed or live library opened. No commits, releases or publication. No CSP/capability permission expansion. Identifier and portable format v1 retained."
+}

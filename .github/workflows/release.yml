@@ -1,7 +1,7 @@
 name: Release
 
 # Builds Prompt Library installers for macOS (universal) and Windows,
-# then creates a draft release only after all checks and smoke tests pass.
+# plus a Windows portable zip, then creates a draft release only after all checks and smoke tests pass.
 #
 # Trigger by either:
 #   1. Pushing a tag matching `v*.*.*`  (e.g. `git push origin v1.0.1`), or
@@ -24,36 +24,83 @@ env:
   RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
 
 jobs:
+  resolve:
+    name: Resolve immutable release source
+    runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+    steps:
+      - name: Checkout workflow event commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: '.node-version'
+      - name: Resolve and validate source once
+        id: source
+        run: node scripts/release-source.mjs resolve
+      - name: Retain release source identity
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-metadata-source
+          path: release-source.json
+          if-no-files-found: error
+
   supply:
+    needs: [resolve]
+    env:
+      RELEASE_COMMIT: ${{ needs.resolve.outputs.commit }}
     name: Dependency audit and SBOM
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      checks: write
     steps:
-      - name: Checkout release tag
-        uses: actions/checkout@v4
+      - name: Checkout resolved release source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ env.RELEASE_TAG }}
-      - name: Audit Rust dependencies
-        uses: rustsec/audit-check@v2.0.0
+          ref: ${{ needs.resolve.outputs.commit }}
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          working-directory: src-tauri
+          node-version-file: '.node-version'
+      - name: Verify resolved source checkout
+        run: node scripts/release-source.mjs check
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: 1.96.0
+      - name: Install pinned advisory scanner
+        run: cargo install cargo-audit --locked --version 0.22.2 --no-default-features
+      - name: Fetch locked platform metadata and a fresh advisory snapshot
+        run: |
+          cargo fetch --locked --manifest-path src-tauri/Cargo.toml
+          git clone --depth 1 --single-branch https://github.com/RustSec/advisory-db.git "$RUNNER_TEMP/rustsec-db"
+      - name: Audit vulnerabilities and scoped warning conditions
+        run: node scripts/check-dependency-policy.mjs --database "$RUNNER_TEMP/rustsec-db" > dependency-security-review.json
+      - name: Retain the exact release dependency review
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-metadata-dependency-review
+          path: dependency-security-review.json
+          retention-days: 14
       - name: Install SBOM generator
         run: cargo install cargo-cyclonedx --locked --version 0.5.9
       - name: Generate dependency inventory
         run: cargo cyclonedx --manifest-path src-tauri/Cargo.toml --format json --target all --override-filename prompt-library-sbom
       - name: Upload SBOM for release assembly
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-metadata-sbom
           path: src-tauri/prompt-library-sbom.json
           if-no-files-found: error
 
   verify:
+    needs: [resolve]
+    env:
+      RELEASE_COMMIT: ${{ needs.resolve.outputs.commit }}
     name: Release checks · ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -61,21 +108,24 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest]
     steps:
-      - name: Checkout release tag
-        uses: actions/checkout@v4
+      - name: Checkout resolved release source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ env.RELEASE_TAG }}
+          ref: ${{ needs.resolve.outputs.commit }}
           fetch-depth: 0
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 20
+          node-version-file: '.node-version'
+      - name: Verify resolved source checkout
+        run: node scripts/release-source.mjs check
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
+          toolchain: 1.96.0
           components: clippy,rustfmt
       - name: Cargo cache
-        uses: swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: src-tauri -> target
       - name: Check release identity and source branch
@@ -91,27 +141,34 @@ jobs:
         run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
   layout:
+    needs: [resolve]
+    env:
+      RELEASE_COMMIT: ${{ needs.resolve.outputs.commit }}
     name: Release window layout
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout release tag
-        uses: actions/checkout@v4
+      - name: Checkout resolved release source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ env.RELEASE_TAG }}
+          ref: ${{ needs.resolve.outputs.commit }}
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 20
+          node-version-file: '.node-version'
+      - name: Verify resolved source checkout
+        run: node scripts/release-source.mjs check
       - name: Install Playwright
         run: |
-          npm install --no-save playwright
-          npx playwright install --with-deps chromium
+          npm ci --prefix tools/browser --ignore-scripts
+          node tools/browser/node_modules/playwright/cli.js install --with-deps chromium
       - name: Check layout
         run: npm run check:layout
 
   build:
     name: Build · ${{ matrix.platform }}
-    needs: [verify, layout, supply]
+    needs: [resolve, verify, layout, supply]
+    env:
+      RELEASE_COMMIT: ${{ needs.resolve.outputs.commit }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -128,32 +185,36 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ env.RELEASE_TAG }}
+          ref: ${{ needs.resolve.outputs.commit }}
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 20
+          node-version-file: '.node-version'
+      - name: Verify resolved source checkout
+        run: node scripts/release-source.mjs check
 
       - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
+          toolchain: 1.96.0
           targets: ${{ matrix.rust_targets }}
 
       - name: Cargo cache
-        uses: swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: src-tauri -> target
 
-      - name: Install frontend dependencies
-        run: npm install
+      - name: Install the pinned Tauri CLI
+        run: cargo install tauri-cli --locked --version 2.11.4
 
       - name: Build with tauri-action
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
         with:
-          args: ${{ matrix.args }}
+          tauriScript: cargo tauri
+          args: ${{ matrix.args }} -- --locked
       - name: Hash the installer
         run: node scripts/write-checksums.mjs ${{ matrix.platform }}
       - name: Smoke test macOS disk image
@@ -173,6 +234,14 @@ jobs:
           test -x "$RUNNER_TEMP/Prompt Library Desktop.app/Contents/MacOS/prompt-library"
           identifier=$(plutil -extract CFBundleIdentifier raw -o - "$RUNNER_TEMP/Prompt Library Desktop.app/Contents/Info.plist")
           test "$identifier" = 'com.promptlibrary.desktop'
+          version=$(plutil -extract CFBundleShortVersionString raw -o - "$RUNNER_TEMP/Prompt Library Desktop.app/Contents/Info.plist")
+          test "$version" = "$(node -p 'require("./package.json").version')"
+          lipo -verify_arch arm64 x86_64 "$RUNNER_TEMP/Prompt Library Desktop.app/Contents/MacOS/prompt-library"
+          cmp LICENSE "$RUNNER_TEMP/Prompt Library Desktop.app/Contents/Resources/licenses/LICENSE.txt"
+          cmp NOTICE "$RUNNER_TEMP/Prompt Library Desktop.app/Contents/Resources/licenses/NOTICE.txt"
+          # Ad hoc sealing proves bundle integrity; publisher trust/notarization
+          # remain separate release gates until credentials are available.
+          codesign --verify --deep --strict "$RUNNER_TEMP/Prompt Library Desktop.app"
       - name: Smoke test Windows installer
         if: matrix.platform == 'windows'
         shell: pwsh
@@ -187,36 +256,116 @@ jobs:
           if ($uninstallers.Count -ne 1) { throw 'The uninstaller was not found.' }
           $uninstall = Start-Process $uninstallers[0].FullName -ArgumentList '/S' -Wait -PassThru
           if ($uninstall.ExitCode -ne 0) { throw "Uninstaller exited with $($uninstall.ExitCode)." }
+      - name: Package Windows portable zip
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $version = node -p "require('./package.json').version"
+          $stage = Join-Path $env:RUNNER_TEMP 'portable/Prompt Library Desktop'
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item 'src-tauri/target/release/prompt-library.exe' $stage
+          Copy-Item 'packaging/portable/portable.txt' $stage
+          Copy-Item 'packaging/portable/README.txt' $stage
+          Copy-Item 'LICENSE' (Join-Path $stage 'LICENSE.txt')
+          Copy-Item 'NOTICE' (Join-Path $stage 'NOTICE.txt')
+          $out = 'src-tauri/target/release/bundle/portable'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Compress-Archive -Path $stage -DestinationPath (Join-Path $out "Prompt Library Desktop_${version}_x64-portable.zip")
+      - name: Hash the portable zip
+        if: matrix.platform == 'windows'
+        run: node scripts/write-checksums.mjs windows-portable
+      - name: Smoke test Windows portable zip
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $zips = @(Get-ChildItem 'src-tauri/target/release/bundle/portable' -Filter '*-portable.zip')
+          if ($zips.Count -ne 1) { throw 'Expected exactly one portable zip.' }
+          $root = Join-Path $env:RUNNER_TEMP 'portable-smoke'
+          Expand-Archive $zips[0].FullName -DestinationPath $root
+          $app = Join-Path $root 'Prompt Library Desktop'
+          foreach ($name in 'prompt-library.exe', 'portable.txt', 'README.txt', 'LICENSE.txt', 'NOTICE.txt') {
+            if (!(Test-Path (Join-Path $app $name))) { throw "Missing $name in the portable zip." }
+          }
+          $profileDirs = @(
+            (Join-Path $env:APPDATA 'com.promptlibrary.desktop'),
+            (Join-Path $env:LOCALAPPDATA 'com.promptlibrary.desktop'))
+          foreach ($dir in $profileDirs) {
+            if (Test-Path $dir) { throw "Profile folder existed before the portable run: $dir" }
+          }
+          $process = Start-Process (Join-Path $app 'prompt-library.exe') -PassThru
+          $null = $process.Handle
+          try {
+            $database = Join-Path $app 'data/library.sqlite3'
+            $deadline = (Get-Date).AddSeconds(60)
+            while (!(Test-Path $database) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
+            if (!(Test-Path $database)) { throw 'The portable library was not created beside the executable.' }
+            Start-Sleep -Seconds 5
+            if ($process.HasExited) { throw "The portable app exited with $($process.ExitCode)." }
+            if (!(Test-Path (Join-Path $app 'data/webview'))) { throw 'The portable WebView2 profile folder (data/webview) was not created beside the executable.' }
+            if (!(Test-Path (Join-Path $app 'data/images'))) { throw 'The portable images folder (data/images) was not created beside the executable.' }
+          } finally {
+            if (!$process.HasExited) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
+          }
+          foreach ($dir in $profileDirs) {
+            if (Test-Path $dir) { throw "The portable app wrote to the user profile: $dir" }
+          }
       - name: Upload checksum for release assembly
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-metadata-${{ matrix.platform }}
           path: SHA256SUMS-${{ matrix.platform }}.txt
           if-no-files-found: error
       - name: Upload macOS installer for release assembly
         if: matrix.platform == 'macos'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-installer-macos
           path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
           if-no-files-found: error
       - name: Upload Windows installer for release assembly
         if: matrix.platform == 'windows'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-installer-windows
           path: src-tauri/target/release/bundle/nsis/*-setup.exe
           if-no-files-found: error
+      - name: Upload portable checksum for release assembly
+        if: matrix.platform == 'windows'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-metadata-windows-portable
+          path: SHA256SUMS-windows-portable.txt
+          if-no-files-found: error
+      - name: Upload Windows portable zip for release assembly
+        if: matrix.platform == 'windows'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-installer-windows-portable
+          path: src-tauri/target/release/bundle/portable/*-portable.zip
+          if-no-files-found: error
 
   metadata:
     name: Assemble draft release
-    needs: [build, supply]
+    needs: [resolve, build, supply]
+    env:
+      RELEASE_COMMIT: ${{ needs.resolve.outputs.commit }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - name: Checkout release verification tools
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.resolve.outputs.commit }}
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: '.node-version'
+      - name: Verify resolved source checkout
+        run: node scripts/release-source.mjs check
       - name: Download verified installers and metadata
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: release-*
           path: release-assets
@@ -226,9 +375,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
-          test -s release-assets/SHA256SUMS-macos.txt
-          test -s release-assets/SHA256SUMS-windows.txt
-          test -s release-assets/prompt-library-sbom.json
-          test "$(find release-assets -maxdepth 1 -name '*.dmg' | wc -l)" -eq 1
-          test "$(find release-assets -maxdepth 1 -name '*-setup.exe' | wc -l)" -eq 1
-          gh release create "$RELEASE_TAG" release-assets/* --draft --verify-tag --title "Prompt Library $RELEASE_TAG" --notes "Unsigned installers. Verify on clean macOS and Windows machines before publishing. See https://github.com/$GH_REPO/blob/main/ROADMAP.md for changes."
+          node scripts/check-release-assets.mjs release-assets
+          node scripts/release-source.mjs check-remote
+          gh release create "$RELEASE_TAG" release-assets/* --draft --verify-tag --title "Prompt Library $RELEASE_TAG" --notes "Unsigned installers and portable zip from commit $RELEASE_COMMIT. Verify on clean macOS and Windows machines before publishing. See https://github.com/$GH_REPO/blob/$RELEASE_COMMIT/ROADMAP.md for changes."
+          node scripts/release-source.mjs check-remote

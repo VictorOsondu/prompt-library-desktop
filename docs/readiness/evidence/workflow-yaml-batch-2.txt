@@ -1,0 +1,3 @@
+YAML parses: .github/workflows/ci.yml
+YAML parses: .github/workflows/release.yml
+YAML parses: .github/dependabot.yml

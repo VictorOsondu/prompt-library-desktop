@@ -1,0 +1,34 @@
+{
+  "recorded_utc": "2026-11-10T07:43:42.253056+00:00",
+  "scope": "Native acceptance preparation and read-only candidate re-verification; no app installation or launch",
+  "source_sha256": "64ca548b699f636fc3835fa4f8d1df095db6b4bc2b08d3e7c6ca3737b3077276",
+  "application_source_unchanged_from": "source-batch-7.json",
+  "dmg_sha256": "b54bbf5b99d8bb3df58fa75b27173d49d5879f63836f0d015dd13a58210791dc",
+  "strict_ad_hoc_resource_verification": "passed",
+  "documentation_links_and_21_journey_ids": "passed",
+  "node_passed": 33,
+  "rust_passed": 132,
+  "rust_ignored_fixtures": 2,
+  "checks": [
+    {
+      "command": "npm run check",
+      "exit_code": 0,
+      "log": "native-preparation-check.txt",
+      "log_sha256": "ddf84886761b0add3e5dcab6bfb76cd73edae4234f8239f3ff3c4db2e7473af2"
+    },
+    {
+      "command": "npm test",
+      "exit_code": 0,
+      "log": "native-preparation-tests.txt",
+      "log_sha256": "00dba8df962ce55c3b86fda37783444f6b0fc268c08f53165b335008f7d943d6"
+    },
+    {
+      "command": "cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings",
+      "exit_code": 0,
+      "log": "native-preparation-clippy.txt",
+      "log_sha256": "250bd07c3fbc0e6801a65c19ab526f81b84fba0d8be78d62e06a7992769083ae"
+    }
+  ],
+  "native_journeys": "pending; disposable OS account or VM required",
+  "release_approval": false
+}

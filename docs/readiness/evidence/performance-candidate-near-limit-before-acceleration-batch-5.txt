@@ -1,0 +1,3 @@
+    Finished `release` profile [optimized] target(s) in 1.22s
+     Running unittests src/lib.rs (src-tauri/target/release/deps/prompt_library_lib-99a721698333f4fe)
+     Running unittests src/main.rs (src-tauri/target/release/deps/prompt_library-5c76921cd71ac40a)

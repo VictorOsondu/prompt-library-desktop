@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "recorded_utc": "2026-11-10T03:13:34.725045+00:00",
+  "candidate": {
+    "manifest": "source-batch-6.json",
+    "manifest_sha256": "bdba78d543719bace4956e8e19afe8da5f0d79b9c342e7e70a34ca09ae1a1f68",
+    "source_sha256": "401430d53e7c040aa076f28ee236d266e0889f1cd015bc2c12ee0d59645dc10c",
+    "git_revision": "247c1e6b5975694a755b3d11fba60565e21e9aff",
+    "dirty": true
+  },
+  "environment": {
+    "platform": "macOS 26.6.2 arm64",
+    "cpu": "Apple M1",
+    "memory_bytes": 8589934592,
+    "node": "24.22.2",
+    "rust": "1.96.0",
+    "fixture_scope": "Disposable synthetic libraries and stubbed browser IPC. App/DMG built and inspected read-only; no native app launched or live library accessed."
+  },
+  "test_counts": {
+    "node_tests_passed": 33,
+    "rust_tests_passed": 131,
+    "ignored_fixtures": 2,
+    "actual_subprocess_termination_scenarios": 28
+  },
+  "checks": [
+    {
+      "command": "npm run check",
+      "exit_code": 0,
+      "log": "check-batch-6.txt",
+      "log_sha256": "ddf84886761b0add3e5dcab6bfb76cd73edae4234f8239f3ff3c4db2e7473af2"
+    },
+    {
+      "command": "npm test",
+      "exit_code": 0,
+      "log": "tests-batch-6.txt",
+      "log_sha256": "ca453d24b06d5b58e4d55f97557e10ce4cd0a3a2b0843752dba36176ea8d5ad0"
+    },
+    {
+      "command": "cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings",
+      "exit_code": 0,
+      "log": "clippy-batch-6.txt",
+      "log_sha256": "97272b6d3fdd7f75258ac2838489b56d228b09603512c7de9102db611b90c506"
+    },
+    {
+      "command": "npm run check:layout; isolated Chrome; READINESS_EVIDENCE_PREFIX=batch-6-notices-final",
+      "exit_code": 0,
+      "log": "layout-batch-6.txt",
+      "log_sha256": "b42c6ff0d0483dd5777ee399f533795940960b89b38518535b1b1cafc166366b"
+    },
+    {
+      "command": "git diff --check",
+      "exit_code": 0,
+      "log": "diff-check-batch-6.txt",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": "node scripts/check-dependency-policy.mjs --database <identified clean official RustSec clone>",
+      "exit_code": 0,
+      "log": "dependency-policy-batch-6.json",
+      "log_sha256": "beee1494cb427b7eb32c525c04817f0381e227eb55580368b071526296733192"
+    },
+    {
+      "command": "npm run build -- --ci --bundles app,dmg -- --locked",
+      "exit_code": 0,
+      "log": "build-macos-batch-6.txt",
+      "log_sha256": "b76e32e7af8e314b30893b3c95f4c25cba06d9ca822166e952ef3a8728a7f768"
+    },
+    {
+      "command": "python3 docs/readiness/evidence/inspect-macos-batch-6.py",
+      "exit_code": 0,
+      "log": "artifact-inspection-batch-6.txt",
+      "log_sha256": "47e231f4e2c1f4af87f3d30ddc0b609f3b168fc648347f3c81bffd10a2fcb468"
+    }
+  ],
+  "security_audit": {
+    "database_commit": "d9cb059f3217db87aeccd190b81eaffe8cc29cb9",
+    "tool": "cargo-audit 0.22.2",
+    "vulnerability_entries": 0,
+    "reviewed_warnings": 13,
+    "warning_review_expiry": "2026-12-10",
+    "limitations": "Advisory scan against the supplied clean snapshot. CI fetches it freshly. Registry yanked checks are skipped; known previously yanked versions are rejected. Metadata/feature checks do not establish native platform acceptance."
+  },
+  "performance": [
+    {
+      "report": "performance-text-batch-6.json",
+      "sha256": "871e3414e33748f88980461624e1d128f8abed79e42e014462c5d92554786238"
+    },
+    {
+      "report": "performance-images-batch-6.json",
+      "sha256": "a051e2520e136859e34075d83199bd7e876d129048fd6b3e1a9133b73da12521"
+    },
+    {
+      "report": "performance-near-limit-batch-6.json",
+      "sha256": "70f086a745786e2fcfd459d09d92cd1b77f838632e9e06810789f326f06f6327"
+    },
+    {
+      "report": "performance-renderer-batch-6.json",
+      "sha256": "3d3ed29e7da0fc7e89b68da7289bd87a816b3da569d6607a4a0d7d6b5ad10b51"
+    }
+  ],
+  "artifacts": {
+    "report": "macos-artifacts-batch-6.json",
+    "sha256": "f294cb60c0e3d306b83823d72c6772297d6d15ba5b35c9aeeacbedebd39c2991",
+    "dmg_sha256": "086b208f376dadb7c8bebac9c4995e387a236d5184a155b9cea98d91e50d7721",
+    "publisher_status": "Ad hoc sealing only; no verified publisher signature or notarization."
+  },
+  "decision": "Private validation candidate only. Native Windows/Intel/minimum-OS, accessibility, cross-window, clean-machine and user acceptance remain unverified. Snapshot scheduling, performance/resource budgets and full dependency notice/SBOM inventory remain open. Not approved for production."
+}

@@ -1,0 +1,13 @@
+
+> prompt-library-desktop@1.0.0 check:layout
+> node scripts/check-layout.mjs
+
+   800px  header overflow 0px  search 204px  button 139px  ok
+   900px  header overflow 0px  search 152px  button 139px  ok
+  1000px  header overflow 0px  search 228px  button 139px  ok
+  1100px  header overflow 0px  search 284px  button 139px  ok
+  1280px  header overflow 0px  search 327px  button 139px  ok
+  1440px  header overflow 0px  search 327px  button 139px  ok
+  1920px  header overflow 0px  search 327px  button 139px  ok
+
+Layout OK at every width: 800, 900, 1000, 1100, 1280, 1440, 1920.

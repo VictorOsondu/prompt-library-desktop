@@ -1,0 +1,117 @@
+{
+  "schema_version": 1,
+  "recorded_utc": "2026-11-09T14:06:34.240875+00:00",
+  "candidate": {
+    "manifest": "source-batch-3.json",
+    "manifest_sha256": "b9a6065d558e96ef74ce32ba07cfea8f60863805850305bb26d4d074c26b147a",
+    "source_sha256": "06af31cfc1022d8644dabeb031ad300b8b4c0801f905a8a1cd5b7ddfd113be9a",
+    "git_revision": "247c1e6b5975694a755b3d11fba60565e21e9aff",
+    "dirty": true
+  },
+  "environment": {
+    "os": "macOS 26.6.2 (25G83)",
+    "architecture": "arm64",
+    "node": "24.22.2",
+    "rust": "1.96.0",
+    "browser": "local Google Chrome via locked Playwright 1.62.1; headless backend fixtures"
+  },
+  "decision": "Local automated checks pass. Continue private validation; production distribution remains draft.",
+  "test_counts": {
+    "node_tests_passed": 21,
+    "rust_tests_passed": 86,
+    "rust_child_fixture_ignored_by_parent_suite": 1,
+    "actual_subprocess_termination_scenarios": 26
+  },
+  "checks": [
+    {
+      "command": "npm run check",
+      "exit_code": 0,
+      "log": "check-batch-3.txt",
+      "log_sha256": "7b652bf02ba48d42309e92e180d1a57d95a5bd5d0b16f7c0a9ad33c1038f4658"
+    },
+    {
+      "command": "npm test",
+      "exit_code": 0,
+      "log": "tests-batch-3.txt",
+      "log_sha256": "7c73c481cfd3af3498653fe22e8110cfff1f7d6d4afe6dbd91658064795f8cdb"
+    },
+    {
+      "command": "cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings",
+      "exit_code": 0,
+      "log": "clippy-batch-3.txt",
+      "log_sha256": "19fb0a1833b7cbbb71789a0680bb3bb7177ccc139befc521ba01521c2744b39b"
+    },
+    {
+      "command": "PLAYWRIGHT_EXECUTABLE_PATH=/Applications/Google Chrome.app/Contents/MacOS/Google Chrome npm run check:layout (approved outside sandbox)",
+      "exit_code": 0,
+      "log": "browser-batch-3.txt",
+      "log_sha256": "802ad2f84457805f0e6a20dbf9cbe6b60701f388b3fba0c626eb8678c3158e8d"
+    },
+    {
+      "command": "git diff --check",
+      "exit_code": 0,
+      "log": "diff-check-batch-3.txt",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "defects_addressed": [
+    "R-016",
+    "R-017",
+    "R-018",
+    "R-019"
+  ],
+  "fixtures": [
+    "Shortcut registrar conflict, replacement, failed release and failed rollback",
+    "Cleanup retry success/failure and recovery reference preservation",
+    "Image health: valid, corrupt, missing, unsafe filename and original-file preservation",
+    "Support privacy canaries and fixed 12-field allowlist; null recovery counts",
+    "Support export: successful save, injected preparation/publication failures preserve existing file, library-tree/directory/symlink refusal",
+    "Browser: warning banner, actual fallback shortcut rendered literally, degraded health, cleanup failure/retry",
+    "Browser: preview token only on save; picker cancel, failed save/retry, late preview disposal, recovery availability",
+    "Browser: Settings/support/recovery focus containment and restoration, recorder Enter/Escape, 800x550 help scrolling",
+    "Browser: report text and action contrast in light/dark themes; 800\u20131920px layout and pre-existing editor/starter/restore regressions"
+  ],
+  "screenshots": [
+    {
+      "file": "support-report-batch-3-dark.png",
+      "sha256": "b944ffe1c6219b66bbf4b13658ddc92f9ed97db9d570159b3dbb368e9d2c18fe",
+      "contents": "Synthetic backend fixture, no live user data",
+      "visually_inspected": true
+    },
+    {
+      "file": "support-report-batch-3-light.png",
+      "sha256": "f8ab9c977fe3def975b872ee9a7601c69fd568e77332ead9538141ce53529395",
+      "contents": "Synthetic backend fixture, no live user data",
+      "visually_inspected": true
+    }
+  ],
+  "iteration_notes": [
+    "Initial privacy assertion expected 13 fields; corrected to intended 12-field allowlist.",
+    "Corrected asynchronous test callback syntax; syntax now checked by npm run check.",
+    "Simplified test-only publish injection to satisfy production clippy.",
+    "Browser found recovery help outside the minimum window; fixed by bounding/scrolling its card.",
+    "Visual/style review found an undefined preview color and inherited low-contrast actions; fixed with defined opaque theme surfaces and scoped action styles, then repeated complete checks."
+  ],
+  "prior_evidence": {
+    "batch_2_browser_follow_up": "browser-batch-2-approved.txt passed before new implementation; batch-2 validation records source binding.",
+    "pre_style_review": "source/check/tests/browser/clippy-batch-3-pre-style-review files are earlier passing candidates, not final sign-off.",
+    "preview_review": "source/check/tests/browser/clippy-batch-3-preview-review files preceded the final opaque report/action styling."
+  },
+  "not_verified": [
+    "Native Tauri dialogs and real OS shortcut conflicts",
+    "Cross-window stale-edit behavior and native clipboard/tray/autostart acceptance",
+    "Windows, Intel and minimum-supported macOS execution",
+    "VoiceOver/Windows screen readers and full native accessibility",
+    "Clean-machine install, upgrade, recovery and uninstall",
+    "Fresh RustSec audit: local cargo-audit is not installed; remote workflow result remains required",
+    "Performance/memory/disk budgets and native offline traffic observation",
+    "Signing/notarization and non-technical user trials"
+  ],
+  "remaining_repository_work": [
+    "Phase 4: in-app recovery inventory, restore selection and explicit safe retention",
+    "Phase 5: representative-scale baseline, synchronous I/O and persistence/snapshot improvements",
+    "Phase 8: safe merge/duplicate import, destructive-action undo and further modularization"
+  ],
+  "privacy_scope": "No live library opened or app launched. Reports are backend allowlisted and preview-token bound. Test fixtures run in isolated temporary locations. No telemetry or normal-operation network feature added.",
+  "artifact_scope": "No installers built for this candidate. Earlier DMG inspection belongs to batch 2; it does not represent the current source."
+}

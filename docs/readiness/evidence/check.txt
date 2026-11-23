@@ -1,0 +1,10 @@
+
+> prompt-library-desktop@1.0.0 check
+> node scripts/check-version.mjs && npm run check:css && cargo fmt --check --manifest-path src-tauri/Cargo.toml && node --check renderer/escape.js && node --check renderer/templates.js && node --check renderer/onboarding.js && node --check renderer/app.js && node --check renderer/quicksave.js
+
+Version 1.0.0 consistent across all three manifests.
+
+> prompt-library-desktop@1.0.0 check:css
+> node scripts/check-css-conflicts.mjs
+
+No new layout conflicts in renderer/styles.css (57 known).

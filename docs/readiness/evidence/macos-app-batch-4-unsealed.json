@@ -1,0 +1,28 @@
+{
+  "artifact": "src-tauri/target/release/bundle/macos/Prompt Library Desktop.app",
+  "identifier": "com.promptlibrary.desktop",
+  "version": "1.0.0",
+  "executable_sha256": "6f33266fbc63fffc35ab52a2114862ab22a64d3279202b56923586e094388844",
+  "architecture": "src-tauri/target/release/bundle/macos/Prompt Library Desktop.app/Contents/MacOS/prompt-library: Mach-O 64-bit executable arm64",
+  "manifest_sha256": "d6b3215439063def789d36d74dcb64f7e2de6e87b0d69de474614f7579087f24",
+  "files": [
+    {
+      "path": "Contents/Info.plist",
+      "sha256": "8b289c6859c15f7d352307f071d967e728480de4ece8f13e91396093f425cdbc"
+    },
+    {
+      "path": "Contents/MacOS/prompt-library",
+      "sha256": "6f33266fbc63fffc35ab52a2114862ab22a64d3279202b56923586e094388844"
+    },
+    {
+      "path": "Contents/Resources/Prompt Library Desktop.icns",
+      "sha256": "9ddd54514e2d54bdb3ca4dca6810688443bd0221d708f97b1a8458097c80c656"
+    }
+  ],
+  "codesign_identity_exit_code": 0,
+  "codesign_identity": "Executable=<repo>/src-tauri/target/release/bundle/macos/Prompt Library Desktop.app/Contents/MacOS/prompt-library\nIdentifier=prompt_library-c5b416fb8553c1fe\nFormat=app bundle with Mach-O thin (arm64)\nCodeDirectory v=20400 size=123928 flags=0x20002(adhoc,linker-signed) hashes=3869+0 location=embedded\nSignature=adhoc\nInfo.plist=not bound\nTeamIdentifier=not set\nSealed Resources=none\nInternal requirements=none\n",
+  "codesign_structure_exit_code": 1,
+  "codesign_structure": "src-tauri/target/release/bundle/macos/Prompt Library Desktop.app: code has no resources but signature indicates they must be present\n",
+  "rust_test_environment_hooks_present": false,
+  "scope": "Local app bundle identity/architecture/structure inspection only; not launched, installed or trusted-publisher/notarization verification."
+}

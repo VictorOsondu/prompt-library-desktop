@@ -13,6 +13,7 @@
             {
                 "title": "Prompt Library Desktop",
                 "label": "main",
+                "create": false,
                 "width": 1100,
                 "height": 750,
                 "minWidth": 800,
@@ -50,7 +51,12 @@
             }
         },
         "macOS": {
-            "minimumSystemVersion": "10.15"
+            "minimumSystemVersion": "10.15",
+            "signingIdentity": "-"
+        },
+        "resources": {
+            "../LICENSE": "licenses/LICENSE.txt",
+            "../NOTICE": "licenses/NOTICE.txt"
         }
     }
 }

@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "recorded_utc": "2026-11-10T00:57:39.416107+00:00",
+  "candidate": {
+    "manifest": "source-batch-5.json",
+    "manifest_sha256": "acda4a0e25c6c0775e0a1c255f1b45abff995ff5af9ca5af730a112ed2ebbd6b",
+    "source_sha256": "519896ae6b1c492ad6440217c53180e166d33d4c0cf0c7a2e152510c8ea1afca",
+    "git_revision": "247c1e6b5975694a755b3d11fba60565e21e9aff",
+    "dirty": true
+  },
+  "environment": {
+    "platform": "macOS 26.6.2 arm64",
+    "cpu": "Apple M1",
+    "memory_bytes": 8589934592,
+    "node": "24.22.2",
+    "rust": "1.96.0",
+    "fixture_scope": "Synthetic isolated libraries and stubbed browser IPC; no native app launched or live library accessed."
+  },
+  "test_counts": {
+    "node_tests_passed": 25,
+    "rust_tests_passed": 112,
+    "ignored_fixtures": 2,
+    "actual_subprocess_termination_scenarios": 28
+  },
+  "checks": [
+    {
+      "command": "npm run check",
+      "exit_code": 0,
+      "log": "check-batch-5.txt",
+      "log_sha256": "198fbd769c6d716b6df58afd7f0da55b1c10e539bae22c4aa218e7ad6f094187"
+    },
+    {
+      "command": "npm test",
+      "exit_code": 0,
+      "log": "tests-batch-5.txt",
+      "log_sha256": "658ff3bf35e858c5a2187fac065a690dc5a15f6a29273b6269965a0a813afc80"
+    },
+    {
+      "command": "cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings",
+      "exit_code": 0,
+      "log": "clippy-batch-5.txt",
+      "log_sha256": "19abcb1c7bf8a003ea66f0307c4f9cee9d70527ef610829f3889796c9e8c5cbd"
+    },
+    {
+      "command": "npm run check:layout; Chrome; READINESS_EVIDENCE_PREFIX=batch-5-count-final",
+      "exit_code": 0,
+      "log": "layout-batch-5.txt",
+      "log_sha256": "1d0923c0548b0fc2242ab9b8cff24aabba41f74b491f4a1bce5efcf49e0a4e74"
+    },
+    {
+      "command": "git diff --check",
+      "exit_code": 0,
+      "log": "diff-check-batch-5.txt",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": "npm audit --prefix tools/browser --json",
+      "exit_code": 0,
+      "log": "npm-browser-audit-batch-5.json",
+      "log_sha256": "a01267e7d3023badd5d4b64f1d798707912523aeba3545b611eaaa83ee261353"
+    },
+    {
+      "command": "cargo-audit 0.22.2; --no-fetch --no-yanked; latest official DB snapshot",
+      "exit_code": 1,
+      "log": "rustsec-batch-5.json",
+      "log_sha256": "130a8567d7329a4b945cf638191d99957c61bdc3b11eaeee54788a77df734f29"
+    }
+  ],
+  "security_audit": {
+    "database_commit": "d9cb059f3217db87aeccd190b81eaffe8cc29cb9",
+    "database_commit_date": "2026-11-09T17:13:08+01:00",
+    "vulnerability_entries": 9,
+    "status": "FAILED: dependency remediation required",
+    "yanked_status": "Initial online scan reported two yanked packages but multiple registry timeouts. Deterministic advisory-only rerun explicitly skips yanked checks; no complete yanked audit claimed.",
+    "tool_provenance": "audit-tool-batch-5.json"
+  },
+  "performance": "Preliminary baseline and optimized-iteration reports retain their own source hashes. ARM-accelerated 211 MiB save p95 637.46 ms still misses proposed 500 ms. Final workload matrix deferred behind new security blockers.",
+  "artifacts": "No batch-5 app/DMG built: security audit supersedes this candidate before packaging. Batch-4 artifacts do not represent this source.",
+  "decision": "Code checks pass; security audit fails and image-save budget remains unmet. Not approved for production. Continue dependency remediation."
+}

@@ -1,0 +1,15 @@
+{
+  "artifact": "src-tauri/target/release/bundle/dmg/Prompt Library Desktop_1.0.0_aarch64.dmg",
+  "sha256": "ae808ca2d03d8876377acc355e5588c2bfd28bf68fab4e22682637f6deb71394",
+  "bytes": 5585693,
+  "bundle_identifier": "com.promptlibrary.desktop",
+  "version": "1.0.0",
+  "architecture": "Mach-O 64-bit executable arm64",
+  "hdiutil_verify": "passed",
+  "read_only_mount_inspection": "passed",
+  "test_only_environment_hooks_absent": true,
+  "signing_observation": "Executable=/private<mounted app>/Contents/MacOS/prompt-library\nIdentifier=prompt_library-c5b416fb8553c1fe\nFormat=app bundle with Mach-O thin (arm64)\nCodeDirectory v=20400 size=121272 flags=0x20002(adhoc,linker-signed) hashes=3786+0 location=embedded\nSignature=adhoc\nInfo.plist=not bound\nTeamIdentifier=not set\nSealed Resources=none\nInternal requirements=none\n",
+  "publisher_signature_verified": false,
+  "clean_machine_installation_tested": false,
+  "application_launched": false
+}

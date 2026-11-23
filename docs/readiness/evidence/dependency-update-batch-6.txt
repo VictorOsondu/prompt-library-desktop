@@ -1,0 +1,22 @@
+    Updating crates.io index
+     Locking 17 packages to latest compatible versions
+    Updating anyhow v1.0.102 -> v1.0.104
+    Updating async-executor v1.14.0 -> v1.14.1
+    Updating clipboard-win v5.4.1 -> v5.4.3
+      Adding foldhash v0.2.0
+      Adding hashbrown v0.17.1
+    Updating hashlink v0.10.0 -> v0.12.2
+    Updating libsqlite3-sys v0.35.0 -> v0.39.1
+    Updating plist v1.8.0 -> v1.10.0 (available: v1.10.3)
+    Removing quick-xml v0.38.4
+    Removing quick-xml v0.39.2
+      Adding quick-xml v0.41.0
+    Updating rand v0.8.5 -> v0.8.8
+      Adding rsqlite-vfs v0.2.0
+    Updating rusqlite v0.37.0 -> v0.41.1
+      Adding sqlite-wasm-rs v0.6.2
+    Updating thiserror v2.0.18 -> v2.0.21
+    Updating thiserror-impl v2.0.18 -> v2.0.21
+    Updating wayland-scanner v0.31.9 -> v0.31.11
+    Updating zip v8.6.0 -> v9.0.0 (available: v9.5.0)
+note: pass `--verbose` to see 187 unchanged dependencies behind latest

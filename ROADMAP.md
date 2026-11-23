@@ -53,7 +53,8 @@ file.
 
 ## Distribution
 
-Current release decision: installers remain unsigned and releases remain drafts
+Current release decision: installers remain without verified publisher signatures
+(macOS uses ad hoc resource sealing) and releases remain drafts
 while signing credentials are unavailable. Complete the clean-machine checks
 below before publishing; signing, notarization, and signed updates remain pending.
 

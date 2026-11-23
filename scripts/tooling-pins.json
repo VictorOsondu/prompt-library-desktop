@@ -1,0 +1,53 @@
+{
+  "rust": "1.96.0",
+  "node": "24.22.2",
+  "playwright": "1.62.1",
+  "tauriCli": "2.11.4",
+  "cyclonedx": "0.5.9",
+  "actions": [
+    {
+      "repository": "actions/checkout",
+      "ref": "tags/v4",
+      "sha": "11d5960a326750d5838078e36cf38b85af677262",
+      "source": "https://api.github.com/repos/actions/checkout/git/ref/tags/v4"
+    },
+    {
+      "repository": "actions/setup-node",
+      "ref": "tags/v4",
+      "sha": "49933ea5288caeca8642d1e84afbd3f7d6820020",
+      "source": "https://api.github.com/repos/actions/setup-node/git/ref/tags/v4"
+    },
+    {
+      "repository": "actions/upload-artifact",
+      "ref": "tags/v4",
+      "sha": "ea165f8d65b6e75b540449e92b4886f43607fa02",
+      "source": "https://api.github.com/repos/actions/upload-artifact/git/ref/tags/v4"
+    },
+    {
+      "repository": "actions/download-artifact",
+      "ref": "tags/v4",
+      "sha": "d3f86a106a0bac45b974a628896c90dbdf5c8093",
+      "source": "https://api.github.com/repos/actions/download-artifact/git/ref/tags/v4"
+    },
+    {
+      "repository": "dtolnay/rust-toolchain",
+      "ref": "heads/stable",
+      "sha": "b725eda525362e7cf34af9a7243cac1e3f01a7ec",
+      "source": "https://api.github.com/repos/dtolnay/rust-toolchain/git/ref/heads/stable"
+    },
+    {
+      "repository": "Swatinem/rust-cache",
+      "ref": "tags/v2",
+      "sha": "d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+      "source": "https://api.github.com/repos/Swatinem/rust-cache/git/ref/tags/v2"
+    },
+    {
+      "repository": "tauri-apps/tauri-action",
+      "ref": "tags/v0",
+      "sha": "84b9d35b5fc46c1e45415bdb6144030364f7ebc5",
+      "source": "https://api.github.com/repos/tauri-apps/tauri-action/git/ref/tags/v0"
+    }
+  ],
+  "cargoAudit": "0.22.2",
+  "cargoAuditSource": "https://github.com/rustsec/rustsec/releases/tag/cargo-audit%2Fv0.22.2"
+}

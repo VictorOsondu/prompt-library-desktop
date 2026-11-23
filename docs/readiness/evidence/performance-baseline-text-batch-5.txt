@@ -1,0 +1,45 @@
+   Compiling objc2-exception-helper v0.1.1
+   Compiling tauri v2.10.3
+   Compiling tauri-macros v2.5.5
+   Compiling libsqlite3-sys v0.35.0
+   Compiling objc2 v0.6.4
+   Compiling objc2-core-foundation v0.3.2
+   Compiling block2 v0.6.2
+   Compiling dispatch2 v0.3.1
+   Compiling objc2-core-graphics v0.3.2
+   Compiling objc2-foundation v0.3.2
+   Compiling objc2-app-kit v0.3.2
+   Compiling objc2-web-kit v0.3.2
+   Compiling muda v0.17.1
+   Compiling tao v0.34.6
+   Compiling window-vibrancy v0.6.0
+   Compiling global-hotkey v0.7.0
+   Compiling arboard v3.6.1
+   Compiling wry v0.54.2
+   Compiling tauri-runtime v2.10.1
+   Compiling tray-icon v0.21.3
+   Compiling tauri-runtime-wry v2.10.1
+   Compiling rfd v0.16.0
+   Compiling tauri-plugin-fs v2.4.5
+   Compiling tauri-plugin-autostart v2.5.1
+   Compiling tauri-plugin-clipboard-manager v2.3.2
+   Compiling tauri-plugin-global-shortcut v2.3.1
+   Compiling rusqlite v0.37.0
+   Compiling tauri-plugin-dialog v2.6.0
+   Compiling tauri-plugin-single-instance v2.4.3
+   Compiling prompt-library v1.0.0 (<repo>/src-tauri)
+    Finished `release` profile [optimized] target(s) in 1m 49s
+     Running unittests src/lib.rs (src-tauri/target/release/deps/prompt_library_lib-99a721698333f4fe)
+
+running 1 test
+PERFORMANCE_JSON {"architecture":"aarch64","cases":[{"database_write":{"median_ms":30.378208,"p95_ms":49.705666,"sample_count":5,"samples_ms":[49.705666,29.631749999999997,31.560083000000002,29.809041,30.378208]},"folders":20,"initial_save_ms":43.504792,"library_json_bytes":5190752,"name":"typical_text","prompts":1000,"retained_fixture_bytes":5546377,"save_including_snapshot":{"median_ms":46.3425,"p95_ms":50.58025,"sample_count":5,"samples_ms":[47.99704199999999,50.58025,46.3425,41.031125,41.386874999999996]},"warm_load_and_equality_check":{"median_ms":14.1835,"p95_ms":16.33225,"sample_count":5,"samples_ms":[15.775082999999999,14.147292,16.33225,14.03375,14.1835]}},{"database_write":{"median_ms":288.146,"p95_ms":298.726667,"sample_count":5,"samples_ms":[293.21258300000005,288.146,279.462875,275.265375,298.726667]},"folders":20,"initial_save_ms":222.903291,"library_json_bytes":7709252,"name":"maximum_prompts","prompts":20000,"retained_fixture_bytes":9694036,"save_including_snapshot":{"median_ms":336.430667,"p95_ms":357.11004099999997,"sample_count":5,"samples_ms":[336.430667,316.41475,329.988791,339.27625,357.11004099999997]},"warm_load_and_equality_check":{"median_ms":57.160125,"p95_ms":68.049291,"sample_count":5,"samples_ms":[57.160125,64.050667,56.000625,55.860291,68.049291]}},{"database_write":{"median_ms":187.41912499999998,"p95_ms":197.78841699999998,"sample_count":5,"samples_ms":[197.78841699999998,186.14837500000002,187.41912499999998,187.634375,187.14000000000001]},"folders":2000,"initial_save_ms":30.681667,"library_json_bytes":894832,"name":"maximum_folders","prompts":2000,"retained_fixture_bytes":1215299,"save_including_snapshot":{"median_ms":197.716917,"p95_ms":201.198042,"sample_count":5,"samples_ms":[195.773,194.569083,201.198042,198.604958,197.716917]},"warm_load_and_equality_check":{"median_ms":5.657917,"p95_ms":6.262833,"sample_count":5,"samples_ms":[5.772917,5.650833,6.262833,5.657917,5.580125]}},{"folders":2000,"name":"foreign_key_access_path","prompts":20000,"results":[{"cascade_delete_rollback":{"median_ms":3391.2562089999997,"p95_ms":3639.4254579999997,"sample_count":5,"samples_ms":[3183.920416,3363.492834,3391.2562089999997,3433.463,3639.4254579999997]},"indexed":false,"query_plan":["SCAN prompts"]},{"cascade_delete_rollback":{"median_ms":100.21375,"p95_ms":133.62883300000001,"sample_count":5,"samples_ms":[100.21375,98.840334,100.04816699999999,117.641209,133.62883300000001]},"indexed":true,"query_plan":["SEARCH prompts USING INDEX perf_prompts_folder_id (folder_id=?)"]}]}],"image_mode_mb":0,"limitations":"Warm filesystem cache; storage calls only. No native startup/IPC, renderer, memory, or clean-machine claim. Small samples are preliminary measurements.","profile":"release","schema_version":1}
+test storage::performance_tests::measure_storage_workloads ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 103 filtered out; finished in 24.10s
+
+     Running unittests src/main.rs (src-tauri/target/release/deps/prompt_library-5c76921cd71ac40a)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

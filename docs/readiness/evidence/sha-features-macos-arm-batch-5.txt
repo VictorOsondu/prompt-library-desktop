@@ -1,0 +1,10 @@
+sha2 v0.10.9 features=[asm,default,sha2-asm,std]
+├── cfg-if feature "default"
+├── cpufeatures feature "default"
+├── digest feature "default"
+└── sha2-asm feature "default"
+
+sha2 v0.10.9 features=[default,std]
+├── cfg-if feature "default"
+├── cpufeatures feature "default"
+└── digest feature "default"

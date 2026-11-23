@@ -32,7 +32,13 @@ base64 = "0.22"
 uuid = { version = "1", features = ["v4"] }
 dirs = "6"
 png = "0.17"
-rusqlite = { version = "0.37", features = ["bundled"] }
-zip = { version = "8.6", default-features = false, features = ["deflate"] }
+rusqlite = { version = "0.41", features = ["bundled", "limits"] }
+zip = { version = "9.0", default-features = false, features = ["deflate"] }
 sha2 = "0.10"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+
+# SHA-256 0.10 defaults to software on ARM. This enables its runtime-detected
+# ARM SHA instructions, with the same digest and a software fallback. Keep the
+# x86/Windows build on its existing backend and toolchain requirements.
+[target.'cfg(target_arch = "aarch64")'.dependencies]
+sha2 = { version = "0.10", features = ["asm"] }

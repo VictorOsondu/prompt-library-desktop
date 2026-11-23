@@ -1,22 +1,32 @@
+mod archive_safety;
 mod attachments;
+mod backup_selection;
+mod bounded_io;
+mod edits;
+#[cfg(test)]
+mod fault_injection;
+mod image_previews;
+mod operations;
+mod portable;
 mod starter;
 mod storage;
+mod support;
 
 use attachments::{valid_filename, AttachmentStore, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS};
+use backup_selection::BackupSelection;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
+use operations::{RuntimeStatus, ShortcutRegistrar, ShortcutState};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::fs;
-use std::io::Read;
-use std::path::PathBuf;
 use std::sync::Mutex;
+use storage::recovery_inventory::{CopyKind, RecoveryInventory, RemovalReview, RetainedCopy};
 use storage::{
     LibraryHealth, LibraryStorage, PortableBackupSummary, RecoveryOutcome, MAX_IMPORTED_FOLDERS,
     MAX_IMPORTED_PROMPTS,
 };
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Listener, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Listener, Manager, WebviewUrl, WebviewWindowBuilder};
 use uuid::Uuid;
 
 // ─── Data Models ────────────────────────────────────────────────
@@ -219,44 +229,19 @@ pub struct AppState {
     pub attachments: AttachmentStore,
     pub startup_problem: Mutex<Option<String>>,
     pending_restore: Mutex<Option<PendingRestore>>,
+    runtime_status: Mutex<RuntimeStatus>,
+    support_preview: Mutex<Option<support::SupportPreview>>,
+    retained_copies: Mutex<Vec<RetainedCopy>>,
+    retained_removal: Mutex<Option<(String, RemovalReview)>>,
 }
+
+/// Where webviews keep their profile in portable mode; `None` leaves the
+/// platform default in place.
+struct WebviewDataDirectory(Option<std::path::PathBuf>);
 
 struct PendingRestore {
     token: String,
-    source: PathBuf,
-    digest: [u8; 32],
-}
-
-fn backup_digest(path: &std::path::Path) -> Result<[u8; 32], String> {
-    const MAX_BACKUP_BYTES: u64 = 512 * 1024 * 1024;
-    let file =
-        fs::File::open(path).map_err(|_| "The selected backup could not be read".to_string())?;
-    if file
-        .metadata()
-        .map_err(|_| "The selected backup could not be read".to_string())?
-        .len()
-        > MAX_BACKUP_BYTES
-    {
-        return Err("The selected backup is too large to restore safely".to_string());
-    }
-    let mut reader = file.take(MAX_BACKUP_BYTES + 1);
-    let mut digest = Sha256::new();
-    let mut bytes_read = 0_u64;
-    let mut buffer = [0_u8; 64 * 1024];
-    loop {
-        let count = reader
-            .read(&mut buffer)
-            .map_err(|_| "The selected backup could not be read".to_string())?;
-        if count == 0 {
-            break;
-        }
-        bytes_read += count as u64;
-        digest.update(&buffer[..count]);
-    }
-    if bytes_read > MAX_BACKUP_BYTES {
-        return Err("The selected backup is too large to restore safely".to_string());
-    }
-    Ok(digest.finalize().into())
+    selection: BackupSelection,
 }
 
 impl AppState {
@@ -265,6 +250,26 @@ impl AppState {
             .lock()
             .map_err(|_| "The prompt library is temporarily unavailable".to_string())
     }
+    fn cancel_restore_selection(&self, token: &str) -> Result<(), String> {
+        let mut pending = self
+            .pending_restore
+            .lock()
+            .map_err(|_| "The backup chooser is temporarily unavailable".to_string())?;
+        if pending
+            .as_ref()
+            .is_some_and(|selection| selection.token == token)
+        {
+            *pending = None;
+        }
+        Ok(())
+    }
+
+    fn begin_library_change(&self) -> Result<std::sync::MutexGuard<'_, ()>, String> {
+        let change = self.begin_change()?;
+        self.ensure_ready()?;
+        Ok(change)
+    }
+
     fn ensure_ready(&self) -> Result<(), String> {
         let problem = self
             .startup_problem
@@ -289,6 +294,19 @@ impl AppState {
         Ok(())
     }
 
+    fn replacement_error(&self, error: storage::StorageError) -> String {
+        let message = error.to_string();
+        // A failed rollback can leave a valid-looking replacement database next
+        // to the old images and a pending journal. Never allow later commands to
+        // overwrite that state from the old in-memory library.
+        if let Err(problem) = self.storage.reload() {
+            if let Ok(mut startup_problem) = self.startup_problem.lock() {
+                *startup_problem = Some(format!("A library change could not be completed safely: {problem}. Your preserved files have not been discarded"));
+            }
+        }
+        message
+    }
+
     fn save(&self) -> Result<(), String> {
         self.ensure_ready()?;
         let mut data = self
@@ -296,12 +314,34 @@ impl AppState {
             .lock()
             .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
         if let Err(error) = self.storage.save(&data) {
-            if let Ok(persisted_data) = self.storage.reload() {
-                *data = persisted_data;
+            match self.storage.reload() {
+                Ok(persisted_data) => *data = persisted_data,
+                Err(reload_error) => {
+                    *self.startup_problem.lock()
+                        .map_err(|_| "The prompt library is temporarily unavailable".to_string())? =
+                        Some(format!("The last save failed and the saved library could not be reloaded: {reload_error}"));
+                }
             }
             return Err(error.to_string());
         }
         Ok(())
+    }
+
+    // Readers that expose library contents join the same coordinator as writes.
+    // A worker may be between editing memory and committing/reloading SQLite.
+    fn committed_folders(&self) -> Result<Vec<Folder>, String> {
+        let _change = self.begin_change()?;
+        self.folders()
+    }
+
+    fn committed_settings(&self) -> Result<Settings, String> {
+        let _change = self.begin_change()?;
+        self.ensure_ready()?;
+        let data = self
+            .data
+            .lock()
+            .map_err(|_| "The prompt library is temporarily unavailable")?;
+        Ok(snapshot_settings(&data))
     }
 
     fn folders(&self) -> Result<Vec<Folder>, String> {
@@ -313,17 +353,45 @@ impl AppState {
     }
 
     fn discard_attachments(&self, candidates: &[String]) -> Result<usize, String> {
+        self.ensure_ready()?;
         let data = self
             .data
             .lock()
             .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
-        self.attachments
+        let result = self
+            .attachments
             .discard_unreferenced(candidates, &data)
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.to_string());
+        if result.is_err() {
+            if let Ok(mut status) = self.runtime_status.lock() {
+                status.attachment_cleanup_warning = true;
+            }
+        }
+        result
+    }
+
+    fn retry_attachment_cleanup(&self) -> Result<usize, String> {
+        let _change = self.begin_library_change()?;
+        let data = self
+            .data
+            .lock()
+            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+        let result = self
+            .attachments
+            .cleanup_orphaned_content_files(&data)
+            .map_err(|error| error.to_string());
+        self.runtime_status
+            .lock()
+            .map_err(|_| "App status is temporarily unavailable".to_string())?
+            .attachment_cleanup_warning = result.is_err();
+        result
     }
 
     fn cleanup_after_change(&self, candidates: &[String]) {
         if let Err(error) = self.discard_attachments(candidates) {
+            if let Ok(mut status) = self.runtime_status.lock() {
+                status.attachment_cleanup_warning = true;
+            }
             eprintln!("Could not clean up unused attachments: {error}");
         }
     }
@@ -343,58 +411,59 @@ struct RecoveryResult {
 }
 
 #[tauri::command]
-fn get_library_status(state: State<'_, AppState>) -> Result<LibraryStatus, String> {
-    let problem = state
-        .startup_problem
-        .lock()
-        .map_err(|_| "The prompt library is temporarily unavailable".to_string())?
-        .clone();
-    let automatic_backup_available = problem.is_some()
-        && state
-            .storage
-            .has_recoverable_automatic_backup(state.attachments.directory());
-    Ok(LibraryStatus {
-        ready: problem.is_none(),
-        problem,
-        automatic_backup_available,
+async fn get_library_status(app: AppHandle) -> Result<LibraryStatus, String> {
+    library_worker(app, move |state| {
+        let _change = state.begin_change()?;
+        let problem = state
+            .startup_problem
+            .lock()
+            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?
+            .clone();
+        let automatic_backup_available = problem.is_some()
+            && state
+                .storage
+                .has_recoverable_automatic_backup(state.attachments.directory());
+        Ok(LibraryStatus {
+            ready: problem.is_none(),
+            problem,
+            automatic_backup_available,
+        })
     })
+    .await
 }
 
 #[tauri::command]
-fn get_library_health(state: State<'_, AppState>) -> Result<LibraryHealth, String> {
-    state.ensure_ready()?;
-    let data = state
-        .data
-        .lock()
-        .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
-    let result = state
-        .storage
-        .health(&data, state.attachments.directory())
-        .map_err(|error| error.to_string());
-    if let Err(error) = &result {
-        *state
-            .startup_problem
+async fn get_library_health(app: AppHandle) -> Result<LibraryHealth, String> {
+    library_worker(app, move |state| {
+        let _change = state.begin_change()?;
+        state.ensure_ready()?;
+        let data = state
+            .data
             .lock()
-            .map_err(|_| "The prompt library is temporarily unavailable".to_string())? =
-            Some(error.clone());
-    }
-    result
+            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+        let result = state
+            .storage
+            .health(&data, state.attachments.directory())
+            .map_err(|error| error.to_string());
+        if let Err(error) = &result {
+            *state
+                .startup_problem
+                .lock()
+                .map_err(|_| "The prompt library is temporarily unavailable".to_string())? =
+                Some(error.clone());
+        }
+        result
+    })
+    .await
 }
 
 fn apply_recovery(
-    state: &State<'_, AppState>,
+    state: &AppState,
     app: &AppHandle,
     outcome: RecoveryOutcome,
 ) -> Result<RecoveryResult, String> {
-    let mut data = outcome.data;
-    if configure_shortcut(app, &data.shortcut).is_err() {
-        data.shortcut = default_shortcut();
-        state
-            .storage
-            .save(&data)
-            .map_err(|error| error.to_string())?;
-        configure_shortcut(app, &data.shortcut)?;
-    }
+    let data = outcome.data;
+    configure_shortcut_after_restore(app, &data.shortcut);
     *state
         .data
         .lock()
@@ -411,35 +480,39 @@ fn apply_recovery(
 }
 
 #[tauri::command]
-fn recover_latest_automatic_backup(
-    state: State<'_, AppState>,
-    app: AppHandle,
-) -> Result<RecoveryResult, String> {
-    let _change = state.begin_change()?;
-    state.ensure_recovery_needed()?;
-    let outcome = state
-        .storage
-        .recover_latest_automatic_backup(state.attachments.directory())
-        .map_err(|error| error.to_string())?;
-    apply_recovery(&state, &app, outcome)
+async fn recover_latest_automatic_backup(app: AppHandle) -> Result<RecoveryResult, String> {
+    library_worker(app.clone(), move |state| {
+        let _change = state.begin_change()?;
+        state.ensure_recovery_needed()?;
+        let outcome = state
+            .storage
+            .recover_latest_automatic_backup(state.attachments.directory())
+            .map_err(|error| state.replacement_error(error))?;
+        apply_recovery(state, &app, outcome)
+    })
+    .await
 }
 
 #[tauri::command]
-fn start_fresh_library(
-    state: State<'_, AppState>,
-    app: AppHandle,
-) -> Result<RecoveryResult, String> {
-    let _change = state.begin_change()?;
-    state.ensure_recovery_needed()?;
-    state
-        .storage
-        .preserve_attachments_for_recovery(state.attachments.directory())
-        .map_err(|error| error.to_string())?;
-    let outcome = state
-        .storage
-        .start_fresh_for_recovery()
-        .map_err(|error| error.to_string())?;
-    apply_recovery(&state, &app, outcome)
+async fn start_fresh_library(app: AppHandle) -> Result<RecoveryResult, String> {
+    library_worker(app.clone(), move |state| {
+        let _change = state.begin_change()?;
+        state.ensure_recovery_needed()?;
+        state
+            .storage
+            .protect_automatic_backups_for_recovery()
+            .map_err(|error| state.replacement_error(error))?;
+        state
+            .storage
+            .preserve_attachments_for_recovery(state.attachments.directory())
+            .map_err(|error| state.replacement_error(error))?;
+        let outcome = state
+            .storage
+            .start_fresh_for_recovery()
+            .map_err(|error| state.replacement_error(error))?;
+        apply_recovery(state, &app, outcome)
+    })
+    .await
 }
 
 // ─── Starter Pack and Reset ─────────────────────────────────────
@@ -454,21 +527,24 @@ pub struct StarterResult {
 /// Add the optional starter prompts. Safe to call more than once: it skips
 /// anything already present by name and never overwrites an edited prompt.
 #[tauri::command]
-fn add_starter_prompts(state: State<'_, AppState>) -> Result<StarterResult, String> {
-    let _change = state.begin_change()?;
-    state.ensure_ready()?;
-    let added = {
-        let mut data = state
-            .data
-            .lock()
-            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
-        starter::merge_into(&mut data.folders, &now_iso())
-    };
-    state.save()?;
-    Ok(StarterResult {
-        added,
-        folders: state.folders()?,
+async fn add_starter_prompts(app: AppHandle) -> Result<StarterResult, String> {
+    library_worker(app, move |state| {
+        let _change = state.begin_library_change()?;
+        state.ensure_ready()?;
+        let added = {
+            let mut data = state
+                .data
+                .lock()
+                .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+            starter::merge_with_limits(&mut data, &now_iso())?
+        };
+        state.save()?;
+        Ok(StarterResult {
+            added,
+            folders: state.folders()?,
+        })
     })
+    .await
 }
 
 #[derive(Serialize)]
@@ -478,6 +554,7 @@ pub struct ResetResult {
     /// Where the previous library was kept, so the UI can tell the user their
     /// data was moved rather than destroyed.
     pub preserved_database: Option<String>,
+    pub safety_backup: String,
 }
 
 /// Clear the library for a fresh start.
@@ -486,285 +563,280 @@ pub struct ResetResult {
 /// database and attachments are preserved into the recovery folder first. This
 /// is a reset the user can walk back from, not a delete.
 #[tauri::command]
-fn reset_library(state: State<'_, AppState>, app: AppHandle) -> Result<ResetResult, String> {
-    let _change = state.begin_change()?;
-    state.ensure_ready()?;
-    state
-        .storage
-        .preserve_attachments_for_recovery(state.attachments.directory())
-        .map_err(|error| error.to_string())?;
-    let outcome = state
-        .storage
-        .start_fresh_for_recovery()
-        .map_err(|error| error.to_string())?;
+async fn reset_library(app: AppHandle) -> Result<ResetResult, String> {
+    library_worker(app.clone(), move |state| {
+        let _change = state.begin_library_change()?;
+        state.ensure_ready()?;
+        let safety_backup = {
+            let data = state
+                .data
+                .lock()
+                .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+            state
+                .storage
+                .backup_before_clear(&data, state.attachments.directory())
+                .map_err(|error| state.replacement_error(error))?
+        };
+        state
+            .storage
+            .preserve_attachments_for_recovery(state.attachments.directory())
+            .map_err(|error| state.replacement_error(error))?;
+        let outcome = state
+            .storage
+            .start_fresh_after_backup()
+            .map_err(|error| state.replacement_error(error))?;
 
-    let preserved_database = outcome.preserved_database.clone();
-    let mut data = outcome.data;
-    if configure_shortcut(&app, &data.shortcut).is_err() {
-        data.shortcut = default_shortcut();
-        configure_shortcut(&app, &data.shortcut)?;
-    }
-    *state
-        .data
-        .lock()
-        .map_err(|_| "The prompt library is temporarily unavailable".to_string())? = data;
+        let preserved_database = outcome.preserved_database.clone();
+        let data = outcome.data;
+        configure_shortcut_after_restore(&app, &data.shortcut);
+        *state
+            .data
+            .lock()
+            .map_err(|_| "The prompt library is temporarily unavailable".to_string())? = data;
 
-    let _ = app.emit("folders-changed", ());
-    Ok(ResetResult {
-        folders: state.folders()?,
-        preserved_database,
+        let _ = app.emit("folders-changed", ());
+        Ok(ResetResult {
+            folders: state.folders()?,
+            preserved_database,
+            safety_backup: safety_backup.to_string_lossy().to_string(),
+        })
     })
+    .await
 }
 
 // ─── Folder Commands ────────────────────────────────────────────
 
 #[tauri::command]
-fn get_folders(state: State<'_, AppState>) -> Result<Vec<Folder>, String> {
-    state.folders()
+async fn get_folders(app: AppHandle) -> Result<Vec<Folder>, String> {
+    library_worker(app, move |state| state.committed_folders()).await
 }
 
 #[tauri::command]
-fn create_folder(state: State<'_, AppState>, name: String) -> Result<Vec<Folder>, String> {
-    let _change = state.begin_change()?;
-    let name = validate_text(name, "Folder name", 100)?;
-    {
-        let mut data = state
-            .data
-            .lock()
-            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
-        if data.folders.len() >= MAX_IMPORTED_FOLDERS {
-            return Err("Your library has reached its folder limit".to_string());
+async fn create_folder(app: AppHandle, name: String) -> Result<Vec<Folder>, String> {
+    library_worker(app, move |state| {
+        let _change = state.begin_library_change()?;
+        let name = validate_text(name, "Folder name", 100)?;
+        {
+            let mut data = state
+                .data
+                .lock()
+                .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+            if data.folders.len() >= MAX_IMPORTED_FOLDERS {
+                return Err("Your library has reached its folder limit".to_string());
+            }
+            data.folders.push(Folder {
+                id: gen_id(),
+                name,
+                prompts: vec![],
+                color: String::new(),
+            });
         }
-        data.folders.push(Folder {
-            id: gen_id(),
-            name,
-            prompts: vec![],
-            color: String::new(),
-        });
-    }
-    state.save()?;
-    state.folders()
+        state.save()?;
+        state.folders()
+    })
+    .await
 }
 
 #[tauri::command]
-fn rename_folder(
-    state: State<'_, AppState>,
+async fn rename_folder(
+    app: AppHandle,
     id: String,
     name: String,
+    expected_name: String,
 ) -> Result<Vec<Folder>, String> {
-    let name = validate_text(name, "Folder name", 100)?;
-    let _change = state.begin_change()?;
-    {
-        let mut data = state
-            .data
-            .lock()
-            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
-        let folder = data
-            .folders
-            .iter_mut()
-            .find(|folder| folder.id == id)
-            .ok_or_else(|| "That folder could not be found".to_string())?;
-        folder.name = name;
-    }
-    state.save()?;
-    state.folders()
+    library_worker(app, move |state| {
+        let name = validate_text(name, "Folder name", 100)?;
+        let _change = state.begin_library_change()?;
+        {
+            let mut data = state
+                .data
+                .lock()
+                .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+            edits::rename_folder(&mut data.folders, &id, &expected_name, name)?;
+        }
+        state.save()?;
+        state.folders()
+    })
+    .await
 }
 
 #[tauri::command]
-fn delete_folder(state: State<'_, AppState>, id: String) -> Result<Vec<Folder>, String> {
-    let _change = state.begin_change()?;
-    let removed_attachments = {
-        let mut data = state
-            .data
-            .lock()
-            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
-        if data.folders.len() == 1 {
-            return Err("Keep at least one folder in your library".to_string());
-        }
-        let original_len = data.folders.len();
-        let removed_attachments = data
-            .folders
-            .iter()
-            .find(|folder| folder.id == id)
-            .map(|folder| {
-                folder
-                    .prompts
-                    .iter()
-                    .flat_map(|prompt| prompt.images.iter().cloned())
-                    .collect::<Vec<_>>()
-            })
-            .ok_or_else(|| "That folder could not be found".to_string())?;
-        data.folders.retain(|folder| folder.id != id);
-        if data.folders.len() == original_len {
-            return Err("That folder could not be found".to_string());
-        }
-        removed_attachments
-    };
-    state.save()?;
-    state.cleanup_after_change(&removed_attachments);
-    state.folders()
+async fn delete_folder(
+    app: AppHandle,
+    id: String,
+    expected_name: String,
+    expected_prompt_ids: Vec<String>,
+) -> Result<Vec<Folder>, String> {
+    library_worker(app, move |state| {
+        let _change = state.begin_library_change()?;
+        let removed_attachments = {
+            let mut data = state
+                .data
+                .lock()
+                .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+            edits::remove_folder(&mut data.folders, &id, &expected_name, &expected_prompt_ids)?
+        };
+        state.save()?;
+        state.cleanup_after_change(&removed_attachments);
+        state.folders()
+    })
+    .await
 }
 
 // ─── Prompt Commands ────────────────────────────────────────────
 
 #[tauri::command]
-fn create_prompt(
-    state: State<'_, AppState>,
+async fn create_prompt(
+    app: AppHandle,
     folder_id: String,
     name: String,
     text: String,
     tags: Vec<String>,
     images: Vec<String>,
 ) -> Result<Vec<Folder>, String> {
-    let name = validate_text(name, "Prompt name", 200)?;
-    let text = validate_text(text, "Prompt text", 100_000)?;
-    validate_tags(&tags)?;
-    validate_attachment_names(&images)?;
-    let _change = state.begin_change()?;
-    let timestamp = now_iso();
-    {
-        let mut data = state
-            .data
-            .lock()
-            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
-        if data
-            .folders
-            .iter()
-            .map(|folder| folder.prompts.len())
-            .sum::<usize>()
-            >= MAX_IMPORTED_PROMPTS
+    library_worker(app, move |state| {
+        let name = validate_text(name, "Prompt name", 200)?;
+        let text = validate_text(text, "Prompt text", 100_000)?;
+        validate_tags(&tags)?;
+        validate_attachment_names(&images)?;
+        let _change = state.begin_library_change()?;
+        let timestamp = now_iso();
         {
-            return Err("Your library has reached its prompt limit".to_string());
+            let mut data = state
+                .data
+                .lock()
+                .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+            if data
+                .folders
+                .iter()
+                .map(|folder| folder.prompts.len())
+                .sum::<usize>()
+                >= MAX_IMPORTED_PROMPTS
+            {
+                return Err("Your library has reached its prompt limit".to_string());
+            }
+            let folder = data
+                .folders
+                .iter_mut()
+                .find(|folder| folder.id == folder_id)
+                .ok_or_else(|| "Choose a folder before saving this prompt".to_string())?;
+            folder.prompts.push(Prompt {
+                id: gen_id(),
+                name,
+                text,
+                tags,
+                images,
+                created_at: timestamp.clone(),
+                updated_at: timestamp,
+                favorite: false,
+            });
         }
-        let folder = data
-            .folders
-            .iter_mut()
-            .find(|folder| folder.id == folder_id)
-            .ok_or_else(|| "Choose a folder before saving this prompt".to_string())?;
-        folder.prompts.push(Prompt {
-            id: gen_id(),
-            name,
-            text,
-            tags,
-            images,
-            created_at: timestamp.clone(),
-            updated_at: timestamp,
-            favorite: false,
-        });
-    }
-    state.save()?;
-    state.folders()
+        state.save()?;
+        state.folders()
+    })
+    .await
 }
 
 #[tauri::command]
-fn update_prompt(
-    state: State<'_, AppState>,
+async fn update_prompt(
+    app: AppHandle,
     folder_id: String,
     prompt_id: String,
-    name: String,
-    text: String,
-    tags: Vec<String>,
-    images: Vec<String>,
+    mut changes: edits::PromptUpdate,
 ) -> Result<Vec<Folder>, String> {
-    let name = validate_text(name, "Prompt name", 200)?;
-    let text = validate_text(text, "Prompt text", 100_000)?;
-    validate_tags(&tags)?;
-    validate_attachment_names(&images)?;
-    let _change = state.begin_change()?;
-    let previous_images = {
-        let mut data = state
-            .data
-            .lock()
-            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
-        let folder = data
-            .folders
-            .iter_mut()
-            .find(|folder| folder.id == folder_id)
-            .ok_or_else(|| "That folder could not be found".to_string())?;
-        let prompt = folder
-            .prompts
-            .iter_mut()
-            .find(|prompt| prompt.id == prompt_id)
-            .ok_or_else(|| "That prompt could not be found".to_string())?;
-        let previous_images = prompt.images.clone();
-        prompt.name = name;
-        prompt.text = text;
-        prompt.tags = tags;
-        prompt.images = images;
-        prompt.updated_at = now_iso();
-        previous_images
-    };
-    state.save()?;
-    state.cleanup_after_change(&previous_images);
-    state.folders()
+    library_worker(app, move |state| {
+        changes.name = validate_text(changes.name, "Prompt name", 200)?;
+        changes.text = validate_text(changes.text, "Prompt text", 100_000)?;
+        validate_tags(&changes.tags)?;
+        validate_attachment_names(&changes.images)?;
+        let _change = state.begin_library_change()?;
+        let previous_images = {
+            let mut data = state
+                .data
+                .lock()
+                .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+            let folder = data
+                .folders
+                .iter_mut()
+                .find(|folder| folder.id == folder_id)
+                .ok_or_else(|| "That folder could not be found".to_string())?;
+            edits::update_prompt(folder, &prompt_id, changes)?
+        };
+        state.save()?;
+        state.cleanup_after_change(&previous_images);
+        state.folders()
+    })
+    .await
 }
 
 #[tauri::command]
-fn delete_prompt(
-    state: State<'_, AppState>,
+async fn delete_prompt(
+    app: AppHandle,
     folder_id: String,
     prompt_id: String,
+    expected_prompt: Prompt,
 ) -> Result<Vec<Folder>, String> {
-    let _change = state.begin_change()?;
-    let removed_images = {
-        let mut data = state
-            .data
-            .lock()
-            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
-        let folder = data
-            .folders
-            .iter_mut()
-            .find(|folder| folder.id == folder_id)
-            .ok_or_else(|| "That folder could not be found".to_string())?;
-        let prompt_index = folder
-            .prompts
-            .iter()
-            .position(|prompt| prompt.id == prompt_id)
-            .ok_or_else(|| "That prompt could not be found".to_string())?;
-        folder.prompts.remove(prompt_index).images
-    };
-    state.save()?;
-    state.cleanup_after_change(&removed_images);
-    state.folders()
+    library_worker(app, move |state| {
+        let _change = state.begin_library_change()?;
+        let removed_images = {
+            let mut data = state
+                .data
+                .lock()
+                .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+            let folder = data
+                .folders
+                .iter_mut()
+                .find(|folder| folder.id == folder_id)
+                .ok_or_else(|| "That folder could not be found".to_string())?;
+            edits::remove_prompt(folder, &prompt_id, &expected_prompt)?
+        };
+        state.save()?;
+        state.cleanup_after_change(&removed_images);
+        state.folders()
+    })
+    .await
 }
 
 #[tauri::command]
-fn move_prompt(
-    state: State<'_, AppState>,
+async fn move_prompt(
+    app: AppHandle,
     from_folder_id: String,
     to_folder_id: String,
     prompt_id: String,
 ) -> Result<Vec<Folder>, String> {
-    let _change = state.begin_change()?;
-    if from_folder_id == to_folder_id {
-        return state.folders();
-    }
+    library_worker(app, move |state| {
+        let _change = state.begin_library_change()?;
+        if from_folder_id == to_folder_id {
+            return state.folders();
+        }
 
-    {
-        let mut data = state
-            .data
-            .lock()
-            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
-        let from_index = data
-            .folders
-            .iter()
-            .position(|folder| folder.id == from_folder_id)
-            .ok_or_else(|| "The original folder could not be found".to_string())?;
-        let to_index = data
-            .folders
-            .iter()
-            .position(|folder| folder.id == to_folder_id)
-            .ok_or_else(|| "The destination folder could not be found".to_string())?;
-        let prompt_index = data.folders[from_index]
-            .prompts
-            .iter()
-            .position(|prompt| prompt.id == prompt_id)
-            .ok_or_else(|| "That prompt could not be found".to_string())?;
-        let prompt = data.folders[from_index].prompts.remove(prompt_index);
-        data.folders[to_index].prompts.push(prompt);
-    }
-    state.save()?;
-    state.folders()
+        {
+            let mut data = state
+                .data
+                .lock()
+                .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+            let from_index = data
+                .folders
+                .iter()
+                .position(|folder| folder.id == from_folder_id)
+                .ok_or_else(|| "The original folder could not be found".to_string())?;
+            let to_index = data
+                .folders
+                .iter()
+                .position(|folder| folder.id == to_folder_id)
+                .ok_or_else(|| "The destination folder could not be found".to_string())?;
+            let prompt_index = data.folders[from_index]
+                .prompts
+                .iter()
+                .position(|prompt| prompt.id == prompt_id)
+                .ok_or_else(|| "That prompt could not be found".to_string())?;
+            let prompt = data.folders[from_index].prompts.remove(prompt_index);
+            data.folders[to_index].prompts.push(prompt);
+        }
+        state.save()?;
+        state.folders()
+    })
+    .await
 }
 
 fn validate_text(value: String, label: &str, maximum_length: usize) -> Result<String, String> {
@@ -802,130 +874,147 @@ fn validate_tags(tags: &[String]) -> Result<(), String> {
 #[derive(Serialize)]
 pub struct ImageResult {
     pub filename: String,
-    pub data_url: String,
 }
 
 #[tauri::command]
-fn save_image(state: State<'_, AppState>, data_url: String) -> Result<ImageResult, String> {
-    let (header, encoded) = data_url
-        .split_once(',')
-        .ok_or_else(|| "The pasted image data is not valid".to_string())?;
-    if !header.starts_with("data:image/") || !header.ends_with(";base64") {
-        return Err("The pasted content is not a supported image".to_string());
-    }
-    if encoded.len() > (MAX_IMAGE_BYTES * 4 / 3) + 8 {
-        return Err("Images must be smaller than 25 MB".to_string());
-    }
-    let bytes = BASE64
-        .decode(encoded)
-        .map_err(|_| "The pasted image data is not valid".to_string())?;
-    image_result_from_bytes(&state.attachments, &bytes)
+async fn save_image(app: AppHandle, data_url: String) -> Result<ImageResult, String> {
+    library_worker(app, move |state| {
+        let _change = state.begin_library_change()?;
+        let bytes = image_previews::data_url_bytes(&data_url)?;
+        image_result_from_bytes(&state.attachments, &bytes)
+    })
+    .await
 }
 
 #[tauri::command]
-fn get_image_path(state: State<'_, AppState>, filename: String) -> Result<String, String> {
-    if !valid_filename(&filename) {
-        return Err("That attachment name is not valid".to_string());
-    }
-    Ok(state
-        .attachments
-        .directory()
-        .join(filename)
-        .to_string_lossy()
-        .to_string())
-}
-
-#[tauri::command]
-fn select_images(state: State<'_, AppState>, app: AppHandle) -> Result<Vec<ImageResult>, String> {
-    use tauri_plugin_dialog::DialogExt;
-
-    let file_response = app
-        .dialog()
-        .file()
-        .add_filter("Images", &["png", "jpg", "jpeg", "gif", "webp", "bmp"])
-        .blocking_pick_files();
-
-    let Some(files) = file_response else {
-        return Ok(Vec::new());
-    };
-    if files.len() > 20 {
-        return Err("Choose no more than 20 images at a time".to_string());
-    }
-
-    let mut selected = Vec::new();
-    let mut total_bytes = 0_u64;
-    for file in files {
-        let path = file
-            .into_path()
-            .map_err(|error| format!("A selected image is not available: {error}"))?;
-        let size = fs::metadata(&path)
-            .map_err(|error| format!("Could not inspect '{}': {error}", path.display()))?
-            .len();
-        if size > MAX_IMAGE_BYTES as u64 {
-            return Err(format!(
-                "'{}' is larger than the 25 MB image limit",
-                path.file_name()
-                    .and_then(|name| name.to_str())
-                    .unwrap_or("A selected image")
+async fn get_image_path(app: AppHandle, filename: String) -> Result<String, String> {
+    library_worker(app, move |state| {
+        state.ensure_ready()?;
+        if filename.starts_with("data:") {
+            let bytes = image_previews::data_url_bytes(&filename)?;
+            let image = AttachmentStore::validate(&bytes).map_err(|error| error.to_string())?;
+            return Ok(format!(
+                "data:{};base64,{}",
+                image.mime_type,
+                BASE64.encode(bytes)
             ));
         }
-        total_bytes = total_bytes.saturating_add(size);
-        if total_bytes > 50 * 1024 * 1024 {
-            return Err("Choose images totalling no more than 50 MB at a time".to_string());
-        }
-        let bytes = fs::read(&path)
-            .map_err(|error| format!("Could not read '{}': {error}", path.display()))?;
-        AttachmentStore::validate(&bytes).map_err(|error| {
-            format!(
-                "'{}' could not be added: {error}",
-                path.file_name()
-                    .and_then(|name| name.to_str())
-                    .unwrap_or("A selected image")
-            )
-        })?;
-        selected.push(bytes);
-    }
-
-    selected
-        .iter()
-        .map(|bytes| image_result_from_bytes(&state.attachments, bytes))
-        .collect()
+        image_previews::stored_bytes(&state.attachments, &filename)?;
+        Ok(state
+            .attachments
+            .directory()
+            .join(filename)
+            .to_string_lossy()
+            .to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-fn read_clipboard_image(
-    state: State<'_, AppState>,
-    app: AppHandle,
-) -> Result<Option<ImageResult>, String> {
-    use tauri_plugin_clipboard_manager::ClipboardExt;
+async fn get_image_preview(app: AppHandle, filename: String) -> Result<String, String> {
+    library_worker(app, move |state| {
+        state.ensure_ready()?;
+        image_previews::preview(&state.attachments, &filename)
+    })
+    .await
+}
 
-    if let Ok(image) = app.clipboard().read_image() {
-        let width = image.width();
-        let height = image.height();
-        let rgba_bytes = image.rgba();
-        validate_clipboard_rgba(width, height, rgba_bytes.len())?;
+#[tauri::command]
+async fn select_images(app: AppHandle) -> Result<Vec<ImageResult>, String> {
+    library_worker(app.clone(), move |state| {
+        use tauri_plugin_dialog::DialogExt;
 
-        // Encode RGBA to PNG
-        let mut png_buf = LimitedImageBytes::default();
-        {
-            let mut encoder = png::Encoder::new(&mut png_buf, width, height);
-            encoder.set_color(png::ColorType::Rgba);
-            encoder.set_depth(png::BitDepth::Eight);
-            let mut writer = encoder
-                .write_header()
-                .map_err(|_| "The clipboard image could not be encoded".to_string())?;
-            writer
-                .write_image_data(rgba_bytes)
-                .map_err(|_| "The clipboard image could not be encoded".to_string())?;
+        let file_response = app
+            .dialog()
+            .file()
+            .add_filter("Images", &["png", "jpg", "jpeg", "gif", "webp", "bmp"])
+            .blocking_pick_files();
+
+        let Some(files) = file_response else {
+            return Ok(Vec::new());
+        };
+        if files.len() > 20 {
+            return Err("Choose no more than 20 images at a time".to_string());
         }
 
-        if png_buf.bytes.is_empty() {
-            return Err("The clipboard image could not be encoded".to_string());
+        let mut selected = Vec::new();
+        let mut total_bytes = 0_u64;
+        for file in files {
+            let path = file
+                .into_path()
+                .map_err(|error| format!("A selected image is not available: {error}"))?;
+            let size = fs::metadata(&path)
+                .map_err(|error| format!("Could not inspect '{}': {error}", path.display()))?
+                .len();
+            if size > MAX_IMAGE_BYTES as u64 {
+                return Err(format!(
+                    "'{}' is larger than the 25 MB image limit",
+                    path.file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or("A selected image")
+                ));
+            }
+            let bytes = bounded_io::read_file(&path, MAX_IMAGE_BYTES as u64)
+                .map_err(|error| format!("Could not read '{}': {error}", path.display()))?;
+            total_bytes = total_bytes.saturating_add(bytes.len() as u64);
+            if total_bytes > 50 * 1024 * 1024 {
+                return Err("Choose images totalling no more than 50 MB at a time".to_string());
+            }
+            AttachmentStore::validate(&bytes).map_err(|error| {
+                format!(
+                    "'{}' could not be added: {error}",
+                    path.file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or("A selected image")
+                )
+            })?;
+            selected.push(bytes);
         }
-        image_result_from_bytes(&state.attachments, &png_buf.bytes).map(Some)
-    } else {
-        Ok(None)
-    }
+
+        let _change = state.begin_library_change()?;
+        selected
+            .iter()
+            .map(|bytes| image_result_from_bytes(&state.attachments, bytes))
+            .collect()
+    })
+    .await
+}
+
+#[tauri::command]
+async fn read_clipboard_image(app: AppHandle) -> Result<Option<ImageResult>, String> {
+    library_worker(app.clone(), move |state| {
+        use tauri_plugin_clipboard_manager::ClipboardExt;
+        let _change = state.begin_library_change()?;
+
+        if let Ok(image) = app.clipboard().read_image() {
+            let width = image.width();
+            let height = image.height();
+            let rgba_bytes = image.rgba();
+            validate_clipboard_rgba(width, height, rgba_bytes.len())?;
+
+            // Encode RGBA to PNG
+            let mut png_buf = LimitedImageBytes::default();
+            {
+                let mut encoder = png::Encoder::new(&mut png_buf, width, height);
+                encoder.set_color(png::ColorType::Rgba);
+                encoder.set_depth(png::BitDepth::Eight);
+                let mut writer = encoder
+                    .write_header()
+                    .map_err(|_| "The clipboard image could not be encoded".to_string())?;
+                writer
+                    .write_image_data(rgba_bytes)
+                    .map_err(|_| "The clipboard image could not be encoded".to_string())?;
+            }
+
+            if png_buf.bytes.is_empty() {
+                return Err("The clipboard image could not be encoded".to_string());
+            }
+            image_result_from_bytes(&state.attachments, &png_buf.bytes).map(Some)
+        } else {
+            Ok(None)
+        }
+    })
+    .await
 }
 
 fn validate_clipboard_rgba(width: u32, height: u32, byte_len: usize) -> Result<(), String> {
@@ -990,8 +1079,267 @@ mod clipboard_tests {
 }
 
 #[cfg(test)]
+mod mutation_safety_tests {
+    use super::*;
+
+    fn state(directory: &std::path::Path) -> AppState {
+        let (storage, data) = LibraryStorage::load_or_initialize(directory).unwrap();
+        AppState {
+            storage,
+            data: Mutex::new(data),
+            mutation: Mutex::new(()),
+            attachments: AttachmentStore::new(directory.join("images")).unwrap(),
+            startup_problem: Mutex::new(None),
+            pending_restore: Mutex::new(None),
+            runtime_status: Mutex::new(RuntimeStatus::default()),
+            support_preview: Mutex::new(None),
+            retained_copies: Mutex::new(Vec::new()),
+            retained_removal: Mutex::new(None),
+        }
+    }
+
+    #[test]
+    fn recovery_blocks_changes_and_attachment_cleanup() {
+        let directory = std::env::temp_dir().join(format!("mutation-{}", Uuid::new_v4()));
+        let state = state(&directory);
+        fs::write(directory.join("images/keep.png"), b"preserved bytes").unwrap();
+        *state.startup_problem.lock().unwrap() = Some("Damaged database".into());
+        assert!(state.begin_library_change().is_err());
+        assert!(state.discard_attachments(&["keep.png".into()]).is_err());
+        assert_eq!(
+            fs::read(directory.join("images/keep.png")).unwrap(),
+            b"preserved bytes"
+        );
+        assert!(
+            state.begin_change().is_ok(),
+            "recovery must remain available"
+        );
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn cancellation_releases_only_the_matching_restore_selection() {
+        let directory = std::env::temp_dir().join(format!("mutation-{}", Uuid::new_v4()));
+        let state = state(&directory);
+        let source = directory.join("chosen.zip");
+        fs::write(&source, b"selection fixture").unwrap();
+        let selection = BackupSelection::capture(&source, &directory).unwrap();
+        let snapshot = selection.path().to_path_buf();
+        *state.pending_restore.lock().unwrap() = Some(PendingRestore {
+            token: "current".into(),
+            selection,
+        });
+        state.cancel_restore_selection("stale-token").unwrap();
+        assert!(snapshot.exists());
+        assert!(state.pending_restore.lock().unwrap().is_some());
+        state.cancel_restore_selection("current").unwrap();
+        assert!(!snapshot.exists());
+        assert!(state.pending_restore.lock().unwrap().is_none());
+        assert_eq!(fs::read(source).unwrap(), b"selection fixture");
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn retained_removal_requires_the_review_token_and_cannot_remove_an_arbitrary_path() {
+        let directory = std::env::temp_dir().join(format!("mutation-{}", Uuid::new_v4()));
+        let state = state(&directory);
+        state
+            .storage
+            .backup_before_clear(&state.data.lock().unwrap(), state.attachments.directory())
+            .unwrap();
+        let original = directory.join("recovery/library-preserved-token.sqlite3");
+        fs::copy(directory.join("library.sqlite3"), &original).unwrap();
+        let inventory = state.storage.recovery_inventory().unwrap();
+        let entry = inventory
+            .entries
+            .into_iter()
+            .find(|entry| entry.kind == CopyKind::Database)
+            .unwrap();
+        let id = entry.id.clone();
+        *state.retained_copies.lock().unwrap() = vec![entry];
+        assert!(retained_entry(&state, "../../library.sqlite3").is_err());
+        let entry = retained_entry(&state, &id).unwrap();
+        let review = state.storage.review_retained_removal(&entry).unwrap();
+        *state.retained_removal.lock().unwrap() = Some(("reviewed".into(), review));
+        assert!(state.remove_reviewed_copy("stale-token").is_err());
+        assert!(original.exists());
+        assert!(state.retained_removal.lock().unwrap().is_some());
+        state.remove_reviewed_copy("reviewed").unwrap();
+        assert!(!original.exists());
+        assert!(state.remove_reviewed_copy("reviewed").is_err());
+        assert!(directory.join("library.sqlite3").exists());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn library_work_runs_off_the_calling_thread() {
+        let caller = std::thread::current().id();
+        let worker = tauri::async_runtime::block_on(blocking_library_work(|| {
+            Ok(std::thread::current().id())
+        }))
+        .unwrap();
+        assert_ne!(caller, worker);
+    }
+
+    #[test]
+    fn committed_readers_wait_for_failed_mutation_to_reload_previous_data() {
+        use std::sync::{mpsc, Arc};
+        use std::time::Duration;
+        let directory = std::env::temp_dir().join(format!("mutation-{}", Uuid::new_v4()));
+        let state = Arc::new(state(&directory));
+        let original = state.folders().unwrap();
+        let change = state.begin_library_change().unwrap();
+        state.data.lock().unwrap().folders.push(original[0].clone());
+        let reader = Arc::clone(&state);
+        let (started_tx, started_rx) = mpsc::channel();
+        let (read_tx, read_rx) = mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            read_tx.send(reader.committed_folders()).unwrap();
+        });
+        started_rx.recv().unwrap();
+        assert!(read_rx.recv_timeout(Duration::from_millis(50)).is_err());
+        assert!(state.save().is_err());
+        drop(change);
+        assert_eq!(
+            read_rx
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap()
+                .unwrap(),
+            original
+        );
+        thread.join().unwrap();
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn failed_transaction_reloads_committed_state_and_keeps_library_usable() {
+        let directory = std::env::temp_dir().join(format!("mutation-{}", Uuid::new_v4()));
+        let state = state(&directory);
+        let original = state.folders().unwrap();
+        // A duplicate structural key fails inside the real SQLite transaction,
+        // after DELETE statements, proving rollback and reload preserve the library.
+        state.data.lock().unwrap().folders.push(original[0].clone());
+        assert!(state.save().is_err());
+        assert_eq!(state.folders().unwrap(), original);
+        assert_eq!(state.storage.reload().unwrap().folders, original);
+        assert!(state.begin_library_change().is_ok());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn failed_restore_rollback_blocks_commands_until_restart_recovery() {
+        let directory = std::env::temp_dir().join(format!("mutation-{}", Uuid::new_v4()));
+        let state = state(&directory);
+        let current = state.data.lock().unwrap().clone();
+        let mut incoming = current.clone();
+        incoming.folders[0].name = "Incoming library".into();
+        let source = directory.join("incoming.zip");
+        state
+            .storage
+            .export_portable(&source, &incoming, state.attachments.directory())
+            .unwrap();
+        let error = crate::fault_injection::scoped(
+            &["restore.new-images", "restore.rollback"],
+            crate::fault_injection::Action::Error,
+            || {
+                state.storage.restore_portable(
+                    &source,
+                    &current,
+                    state.attachments.directory(),
+                    false,
+                    false,
+                )
+            },
+        )
+        .err()
+        .expect("injected rollback failure");
+        state.replacement_error(error);
+        assert!(state.begin_library_change().is_err());
+        assert!(state.folders().is_err());
+        assert_eq!(state.data.lock().unwrap().folders, current.folders);
+        let (_, recovered) = LibraryStorage::load_or_initialize(&directory).unwrap();
+        assert_eq!(recovered.folders, current.folders);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn rejected_backup_keeps_healthy_library_usable() {
+        let directory = std::env::temp_dir().join(format!("mutation-{}", Uuid::new_v4()));
+        let state = state(&directory);
+        let current = state.data.lock().unwrap().clone();
+        let source = directory.join("invalid.zip");
+        fs::write(&source, b"not a backup").unwrap();
+        let error = state
+            .storage
+            .restore_portable(
+                &source,
+                &current,
+                state.attachments.directory(),
+                false,
+                false,
+            )
+            .err()
+            .unwrap();
+        state.replacement_error(error);
+        assert!(state.begin_library_change().is_ok());
+        assert_eq!(state.folders().unwrap(), current.folders);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn cleanup_retry_clears_warning_only_after_a_complete_scan_and_blocks_during_recovery() {
+        let directory = std::env::temp_dir().join(format!("mutation-{}", Uuid::new_v4()));
+        let state = state(&directory);
+        let filename = format!("{}.png", "a".repeat(64));
+        let image = directory.join("images").join(&filename);
+        fs::create_dir(&image).unwrap();
+        assert!(state.retry_attachment_cleanup().is_err());
+        assert!(
+            state
+                .runtime_status
+                .lock()
+                .unwrap()
+                .attachment_cleanup_warning
+        );
+        assert!(image.is_dir());
+        fs::remove_dir(&image).unwrap();
+        fs::write(&image, b"unreferenced interrupted file").unwrap();
+        *state.startup_problem.lock().unwrap() = Some("recovery needed".into());
+        assert!(state.retry_attachment_cleanup().is_err());
+        assert!(image.exists());
+        *state.startup_problem.lock().unwrap() = None;
+        assert_eq!(state.retry_attachment_cleanup().unwrap(), 1);
+        assert!(
+            !state
+                .runtime_status
+                .lock()
+                .unwrap()
+                .attachment_cleanup_warning
+        );
+        assert!(!image.exists());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn failed_save_and_reload_require_recovery_and_preserve_damaged_bytes() {
+        let directory = std::env::temp_dir().join(format!("mutation-{}", Uuid::new_v4()));
+        let state = state(&directory);
+        fs::write(directory.join("library.sqlite3"), b"damaged database").unwrap();
+        state.data.lock().unwrap().folders[0].name = "Unsaved change".into();
+        assert!(state.save().is_err());
+        assert!(state.begin_library_change().is_err());
+        assert_eq!(
+            fs::read(directory.join("library.sqlite3")).unwrap(),
+            b"damaged database"
+        );
+        fs::remove_dir_all(directory).unwrap();
+    }
+}
+
+#[cfg(test)]
 mod restore_selection_tests {
-    use super::backup_digest;
+    use crate::backup_selection::backup_digest;
     use std::fs;
 
     #[test]
@@ -1020,42 +1368,369 @@ fn image_result_from_bytes(
         .map_err(|error| error.to_string())?;
     Ok(ImageResult {
         filename: stored.filename,
-        data_url: format!("data:{};base64,{}", stored.mime_type, BASE64.encode(bytes)),
     })
 }
 
 #[tauri::command]
-fn discard_attachments(
-    state: State<'_, AppState>,
-    filenames: Vec<String>,
-) -> Result<usize, String> {
-    if filenames.len() > 200 {
-        return Err("Too many attachments were selected for cleanup".to_string());
-    }
-    state.discard_attachments(&filenames)
+async fn discard_attachments(app: AppHandle, filenames: Vec<String>) -> Result<usize, String> {
+    library_worker(app, move |state| {
+        if filenames.len() > 200 {
+            return Err("Too many attachments were selected for cleanup".to_string());
+        }
+        let _change = state.begin_library_change()?;
+        state.discard_attachments(&filenames)
+    })
+    .await
 }
 
 // ─── Clipboard ──────────────────────────────────────────────────
 
 #[tauri::command]
-fn copy_to_clipboard(app: AppHandle, text: String) -> bool {
+async fn copy_to_clipboard(app: AppHandle, text: String) -> bool {
     use tauri_plugin_clipboard_manager::ClipboardExt;
-    app.clipboard().write_text(text).is_ok()
+    library_worker(app.clone(), move |_| {
+        Ok(app.clipboard().write_text(text).is_ok())
+    })
+    .await
+    .unwrap_or(false)
 }
 
 #[tauri::command]
-fn set_theme(state: State<'_, AppState>, theme: String) -> Result<String, String> {
-    if theme != "dark" && theme != "light" {
-        return Err("Choose either the light or dark theme".to_string());
-    }
-    let _change = state.begin_change()?;
+async fn set_theme(app: AppHandle, theme: String) -> Result<String, String> {
+    library_worker(app, move |state| {
+        if theme != "dark" && theme != "light" {
+            return Err("Choose either the light or dark theme".to_string());
+        }
+        let _change = state.begin_library_change()?;
+        state
+            .data
+            .lock()
+            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?
+            .theme = theme.clone();
+        state.save()?;
+        Ok(theme)
+    })
+    .await
+}
+
+#[derive(Serialize)]
+struct RuntimeInfo {
+    app_version: &'static str,
+    platform: &'static str,
+    architecture: &'static str,
+    library_ready: bool,
+    automatic_backup_warning: bool,
+    #[serde(flatten)]
+    status: RuntimeStatus,
+}
+
+#[tauri::command]
+async fn get_runtime_status(app: AppHandle) -> Result<RuntimeInfo, String> {
+    library_worker(app, move |state| {
+        let library_ready = state
+            .startup_problem
+            .lock()
+            .map_err(|_| "Library status is temporarily unavailable")?
+            .is_none();
+        let status = state
+            .runtime_status
+            .lock()
+            .map_err(|_| "App status is temporarily unavailable")?
+            .clone();
+        Ok(RuntimeInfo {
+            app_version: env!("CARGO_PKG_VERSION"),
+            platform: std::env::consts::OS,
+            architecture: std::env::consts::ARCH,
+            library_ready,
+            automatic_backup_warning: state.storage.has_backup_warning(),
+            status,
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+async fn retry_attachment_cleanup(app: AppHandle) -> Result<usize, String> {
+    library_worker(app, move |state| state.retry_attachment_cleanup()).await
+}
+
+#[tauri::command]
+async fn prepare_support_report(app: AppHandle) -> Result<support::SupportPreview, String> {
+    library_worker(app, move |state| {
+        let _change = state.begin_change()?;
+        let ready = state.ensure_ready().is_ok();
+        let data = state
+            .data
+            .lock()
+            .map_err(|_| "The library summary is temporarily unavailable")?;
+        let status = state
+            .runtime_status
+            .lock()
+            .map_err(|_| "App status is temporarily unavailable")?
+            .clone();
+        let preview = support::SupportPreview {
+            token: Uuid::new_v4().to_string(),
+            report: support::SupportReport::create(
+                if ready { Some(&data) } else { None },
+                &status,
+                state.storage.has_backup_warning(),
+            ),
+        };
+        *state
+            .support_preview
+            .lock()
+            .map_err(|_| "The support report is temporarily unavailable")? = Some(preview.clone());
+        Ok(preview)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn cancel_support_report(app: AppHandle, token: String) -> Result<(), String> {
+    library_worker(app, move |state| {
+        let mut pending = state
+            .support_preview
+            .lock()
+            .map_err(|_| "The support report is temporarily unavailable")?;
+        if pending
+            .as_ref()
+            .is_some_and(|preview| preview.token == token)
+        {
+            *pending = None;
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn save_support_report(app: AppHandle, token: String) -> Result<bool, String> {
+    library_worker(app.clone(), move |state| {
+        use tauri_plugin_dialog::DialogExt;
+        let report = state
+            .support_preview
+            .lock()
+            .map_err(|_| "The support report is temporarily unavailable")?
+            .as_ref()
+            .filter(|preview| preview.token == token)
+            .map(|preview| preview.report.clone())
+            .ok_or("Review a support report before saving it")?;
+        let selected = app
+            .dialog()
+            .file()
+            .add_filter("Support report", &["json"])
+            .set_file_name("Prompt-Library-Support.json")
+            .blocking_save_file();
+        let Some(selected) = selected else {
+            return Ok(false);
+        };
+        let destination = selected
+            .into_path()
+            .map_err(|_| "The selected report location is unavailable")?;
+        let library_root = state
+            .attachments
+            .directory()
+            .parent()
+            .ok_or("The library folder could not be located")?;
+        support::write_report(&destination, &report, library_root)?;
+        Ok(true)
+    })
+    .await
+}
+
+// File validation runs on a worker so the webview can announce progress.
+async fn library_worker<T: Send + 'static>(
+    app: AppHandle,
+    operation: impl FnOnce(&AppState) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    blocking_library_work(move || operation(&app.state::<AppState>())).await
+}
+
+async fn blocking_library_work<T: Send + 'static>(
+    operation: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(operation).await.map_err(|_| "The operation stopped unexpectedly. Restart the app before retrying, then check your library and retained copies.".to_string())?
+}
+
+fn retained_entry(state: &AppState, id: &str) -> Result<RetainedCopy, String> {
     state
-        .data
+        .retained_copies
         .lock()
-        .map_err(|_| "The prompt library is temporarily unavailable".to_string())?
-        .theme = theme.clone();
-    state.save()?;
-    Ok(theme)
+        .map_err(|_| "Retained copies are temporarily unavailable")?
+        .iter()
+        .find(|entry| entry.id == id)
+        .cloned()
+        .ok_or_else(|| "Refresh the retained-copy list and choose a copy again".into())
+}
+
+#[tauri::command]
+async fn list_retained_copies(app: AppHandle) -> Result<RecoveryInventory, String> {
+    library_worker(app, |state| {
+        let _change = state.begin_change()?;
+        // A failed refresh must never leave an old actionable list behind.
+        state
+            .retained_copies
+            .lock()
+            .map_err(|_| "Retained copies are temporarily unavailable")?
+            .clear();
+        *state
+            .retained_removal
+            .lock()
+            .map_err(|_| "Retained copies are temporarily unavailable")? = None;
+        let inventory = state
+            .storage
+            .recovery_inventory()
+            .map_err(|error| error.to_string())?;
+        *state
+            .retained_copies
+            .lock()
+            .map_err(|_| "Retained copies are temporarily unavailable")? =
+            inventory.entries.clone();
+        Ok(inventory)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn preview_retained_copy(
+    app: AppHandle,
+    id: String,
+    image_source_id: Option<String>,
+) -> Result<RestorePreview, String> {
+    library_worker(app, move |state| {
+        let _change = state.begin_change()?;
+        *state
+            .pending_restore
+            .lock()
+            .map_err(|_| "The backup chooser is temporarily unavailable")? = None;
+        let entry = retained_entry(state, &id)?;
+        let use_live = image_source_id.as_deref() == Some("live");
+        let images = image_source_id
+            .as_ref()
+            .filter(|_| !use_live)
+            .map(|id| retained_entry(state, id))
+            .transpose()?;
+        if images
+            .as_ref()
+            .is_some_and(|entry| entry.kind != CopyKind::Images)
+        {
+            return Err("Choose a preserved image folder".into());
+        }
+        let (selection, summary) = state
+            .storage
+            .prepare_retained_restore(&entry, images.as_ref(), use_live)
+            .map_err(|error| error.to_string())?;
+        let token = Uuid::new_v4().to_string();
+        *state
+            .pending_restore
+            .lock()
+            .map_err(|_| "The backup chooser is temporarily unavailable")? = Some(PendingRestore {
+            token: token.clone(),
+            selection,
+        });
+        Ok(RestorePreview { token, summary })
+    })
+    .await
+}
+
+#[tauri::command]
+async fn keep_current_recovery_copy(app: AppHandle) -> Result<(), String> {
+    library_worker(app, |state| {
+        let _change = state.begin_library_change()?;
+        let data = state
+            .data
+            .lock()
+            .map_err(|_| "The prompt library is temporarily unavailable")?;
+        state
+            .storage
+            .keep_recovery_copy(&data, state.attachments.directory())
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    })
+    .await
+}
+
+#[derive(Serialize)]
+struct RetainedRemovalPreview {
+    token: String,
+    name: String,
+    size_bytes: u64,
+}
+
+#[tauri::command]
+async fn review_retained_removal(
+    app: AppHandle,
+    id: String,
+) -> Result<RetainedRemovalPreview, String> {
+    library_worker(app, move |state| {
+        let _change = state.begin_change()?;
+        *state
+            .retained_removal
+            .lock()
+            .map_err(|_| "The removal preview is temporarily unavailable")? = None;
+        let entry = retained_entry(state, &id)?;
+        let review = state
+            .storage
+            .review_retained_removal(&entry)
+            .map_err(|error| error.to_string())?;
+        let token = Uuid::new_v4().to_string();
+        let preview = RetainedRemovalPreview {
+            token: token.clone(),
+            name: entry.name,
+            size_bytes: entry.size_bytes,
+        };
+        *state
+            .retained_removal
+            .lock()
+            .map_err(|_| "The removal preview is temporarily unavailable")? = Some((token, review));
+        Ok(preview)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn cancel_retained_removal(app: AppHandle, token: String) -> Result<(), String> {
+    library_worker(app, move |state| {
+        let mut pending = state
+            .retained_removal
+            .lock()
+            .map_err(|_| "The removal preview is temporarily unavailable")?;
+        if pending
+            .as_ref()
+            .is_some_and(|(expected, _)| *expected == token)
+        {
+            *pending = None;
+        }
+        Ok(())
+    })
+    .await
+}
+
+impl AppState {
+    fn remove_reviewed_copy(&self, token: &str) -> Result<u64, String> {
+        let _change = self.begin_change()?;
+        let review = {
+            let mut pending = self
+                .retained_removal
+                .lock()
+                .map_err(|_| "The removal preview is temporarily unavailable")?;
+            if pending
+                .as_ref()
+                .is_none_or(|(expected, _)| expected != token)
+            {
+                return Err("Review this removal again before continuing".into());
+            }
+            pending.take().unwrap().1
+        };
+        self.storage
+            .remove_retained_copy(review)
+            .map_err(|error| error.to_string())
+    }
+}
+
+#[tauri::command]
+async fn remove_retained_copy(app: AppHandle, token: String) -> Result<u64, String> {
+    library_worker(app, move |state| state.remove_reviewed_copy(&token)).await
 }
 
 // ─── Settings Commands ──────────────────────────────────────────
@@ -1092,109 +1767,177 @@ fn snapshot_settings(data: &AppData) -> Settings {
 }
 
 #[tauri::command]
-fn get_settings(state: State<'_, AppState>) -> Result<Settings, String> {
-    state.ensure_ready()?;
-    let data = state
-        .data
-        .lock()
-        .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
-    Ok(snapshot_settings(&data))
+async fn get_settings(app: AppHandle) -> Result<Settings, String> {
+    library_worker(app, |state| state.committed_settings()).await
 }
 
 #[tauri::command]
-fn set_shortcut(
-    state: State<'_, AppState>,
-    app: AppHandle,
-    shortcut: String,
-) -> Result<(), String> {
-    let _change = state.begin_change()?;
-    let previous = state
-        .data
-        .lock()
-        .map_err(|_| "The prompt library is temporarily unavailable".to_string())?
-        .shortcut
-        .clone();
-    if shortcut == previous {
-        return Ok(());
-    }
-    if let Err(error) = configure_shortcut(&app, &shortcut) {
-        if let Err(restore_error) = configure_shortcut(&app, &previous) {
-            eprintln!("Could not restore the previous keyboard shortcut: {restore_error}");
+async fn set_shortcut(app: AppHandle, shortcut: String) -> Result<(), String> {
+    library_worker(app.clone(), move |state| {
+        let _change = state.begin_library_change()?;
+        let previous = state
+            .data
+            .lock()
+            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?
+            .shortcut
+            .clone();
+        if let Err(error) = configure_shortcut(&app, &shortcut) {
+            app.state::<AppState>()
+                .runtime_status
+                .lock()
+                .map_err(|_| "Shortcut status is temporarily unavailable")?
+                .reconcile_preference(&previous);
+            return Err(error);
         }
-        return Err(error);
-    }
 
-    // Save to data
-    state
-        .data
-        .lock()
-        .map_err(|_| "The prompt library is temporarily unavailable".to_string())?
-        .shortcut = shortcut;
-    if let Err(error) = state.save() {
-        if let Err(restore_error) = configure_shortcut(&app, &previous) {
-            eprintln!("Could not restore the previous keyboard shortcut: {restore_error}");
+        // Save to data
+        state
+            .data
+            .lock()
+            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?
+            .shortcut = shortcut;
+        if let Err(error) = state.save() {
+            if let Err(restore_error) = configure_shortcut(&app, &previous) {
+                eprintln!("Could not restore the previous keyboard shortcut: {restore_error}");
+            }
+            app.state::<AppState>()
+                .runtime_status
+                .lock()
+                .map_err(|_| "Shortcut status is temporarily unavailable")?
+                .reconcile_preference(&previous);
+            return Err(error);
         }
-        return Err(error);
+        Ok(())
+    })
+    .await
+}
+
+// A shortcut conflict must never turn an already committed restore/reset into
+// an apparent failure or leave the recovery screen blocking a healthy library.
+// Retain the saved preference; the conflict may disappear on the next launch.
+fn configure_shortcut_after_restore(app: &AppHandle, shortcut: &str) {
+    if let Err(error) = configure_shortcut(app, shortcut) {
+        eprintln!("Could not activate the restored shortcut: {error}");
+        if let Err(error) = configure_shortcut(app, &default_shortcut()) {
+            eprintln!("Could not activate the default shortcut: {error}");
+        }
     }
-    Ok(())
+    if let Ok(mut status) = app.state::<AppState>().runtime_status.lock() {
+        status.reconcile_preference(shortcut);
+    }
+}
+
+struct NativeShortcutRegistrar<'a>(&'a AppHandle);
+impl ShortcutRegistrar for NativeShortcutRegistrar<'_> {
+    fn register(&mut self, shortcut: &str) -> Result<(), String> {
+        use tauri_plugin_global_shortcut::GlobalShortcutExt;
+        let parsed: tauri_plugin_global_shortcut::Shortcut = shortcut
+            .parse()
+            .map_err(|error| format!("That shortcut is not valid: {error:?}"))?;
+        let handle = self.0.clone();
+        self.0
+            .global_shortcut()
+            .on_shortcut(parsed, move |_app, _shortcut, event| {
+                if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                    let _ = handle.emit("open-quicksave", ());
+                }
+            })
+            .map_err(|error| format!("The shortcut could not be registered: {error}"))
+    }
+    fn unregister(&mut self, shortcut: &str) -> Result<(), String> {
+        use tauri_plugin_global_shortcut::GlobalShortcutExt;
+        self.0
+            .global_shortcut()
+            .unregister(shortcut)
+            .map_err(|error| format!("The previous shortcut could not be released: {error}"))
+    }
 }
 
 fn configure_shortcut(app: &AppHandle, shortcut: &str) -> Result<(), String> {
     use tauri_plugin_global_shortcut::GlobalShortcutExt;
-
-    // Parse before unregistering so an invalid replacement does not disable
-    // the shortcut that is already working.
     let parsed: tauri_plugin_global_shortcut::Shortcut = shortcut
         .parse()
         .map_err(|error| format!("That shortcut is not valid: {error:?}"))?;
-    let _ = app.global_shortcut().unregister_all();
-
-    let app_handle = app.clone();
-    app.global_shortcut()
-        .on_shortcut(parsed, move |_app, _shortcut, event| {
-            if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
-                let _ = app_handle.emit("open-quicksave", ());
+    let state = app.state::<AppState>();
+    let mut status = state
+        .runtime_status
+        .lock()
+        .map_err(|_| "Shortcut status is temporarily unavailable")?;
+    if status.shortcut_state == ShortcutState::NeedsAttention {
+        return Err(
+            "Restart the app before changing the shortcut again. Your library is safe".into(),
+        );
+    }
+    let previous = status
+        .active_shortcut
+        .clone()
+        .filter(|key| app.global_shortcut().is_registered(key.as_str()));
+    if previous
+        .as_ref()
+        .and_then(|key| key.parse::<tauri_plugin_global_shortcut::Shortcut>().ok())
+        .is_some_and(|old| old == parsed)
+    {
+        status.activated(shortcut);
+        return Ok(());
+    }
+    if previous.is_none() {
+        status.active_shortcut = None;
+        status.shortcut_state = ShortcutState::Unavailable;
+    }
+    match operations::replace_registration(
+        &mut NativeShortcutRegistrar(app),
+        previous.as_deref(),
+        shortcut,
+    ) {
+        Ok(()) => {
+            status.activated(shortcut);
+            Ok(())
+        }
+        Err(error) => {
+            if error.needs_restart {
+                status.shortcut_state = ShortcutState::NeedsAttention;
             }
-        })
-        .map_err(|error| format!("The shortcut could not be registered: {error}"))
+            Err(error.message)
+        }
+    }
 }
 
 // ─── Backup and Restore ────────────────────────────────────────
 
 #[tauri::command]
-fn backup_library(
-    state: State<'_, AppState>,
-    app: AppHandle,
-) -> Result<Option<PortableBackupSummary>, String> {
-    use tauri_plugin_dialog::DialogExt;
+async fn backup_library(app: AppHandle) -> Result<Option<PortableBackupSummary>, String> {
+    library_worker(app.clone(), move |state| {
+        use tauri_plugin_dialog::DialogExt;
 
-    let filename = format!(
-        "Prompt-Library-Backup-{}.promptlibrary.zip",
-        LibraryStorage::backup_date_for_filename(&now_iso())
-    );
-    let selected = app
-        .dialog()
-        .file()
-        .add_filter("Prompt Library backup", &["zip"])
-        .set_file_name(&filename)
-        .blocking_save_file();
-    let Some(selected) = selected else {
-        return Ok(None);
-    };
-    let destination = selected
-        .into_path()
-        .map_err(|error| format!("The selected backup location is not available: {error}"))?;
-    let _change = state.begin_change()?;
-    let data = state
-        .data
-        .lock()
-        .map_err(|_| "The prompt library is temporarily unavailable".to_string())?
-        .clone();
-    state
-        .storage
-        .export_portable(&destination, &data, state.attachments.directory())
-        .map(Some)
-        .map_err(|error| error.to_string())
+        let filename = format!(
+            "Prompt-Library-Backup-{}.promptlibrary.zip",
+            LibraryStorage::backup_date_for_filename(&now_iso())
+        );
+        let selected = app
+            .dialog()
+            .file()
+            .add_filter("Prompt Library backup", &["zip"])
+            .set_file_name(&filename)
+            .blocking_save_file();
+        let Some(selected) = selected else {
+            return Ok(None);
+        };
+        let destination = selected
+            .into_path()
+            .map_err(|error| format!("The selected backup location is not available: {error}"))?;
+        let _change = state.begin_library_change()?;
+        let data = state
+            .data
+            .lock()
+            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?
+            .clone();
+        state
+            .storage
+            .export_portable(&destination, &data, state.attachments.directory())
+            .map(Some)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[derive(Serialize)]
@@ -1204,114 +1947,121 @@ struct RestorePreview {
 }
 
 #[tauri::command]
-fn choose_backup_for_restore(
-    state: State<'_, AppState>,
-    app: AppHandle,
-) -> Result<Option<RestorePreview>, String> {
-    use tauri_plugin_dialog::DialogExt;
+async fn choose_backup_for_restore(app: AppHandle) -> Result<Option<RestorePreview>, String> {
+    library_worker(app.clone(), move |state| {
+        use tauri_plugin_dialog::DialogExt;
 
-    *state
-        .pending_restore
-        .lock()
-        .map_err(|_| "The backup chooser is temporarily unavailable".to_string())? = None;
+        *state
+            .pending_restore
+            .lock()
+            .map_err(|_| "The backup chooser is temporarily unavailable".to_string())? = None;
 
-    let selected = app
-        .dialog()
-        .file()
-        .add_filter("Prompt Library backup", &["zip"])
-        .blocking_pick_file();
-    let Some(selected) = selected else {
-        return Ok(None);
-    };
-    let source = selected
-        .into_path()
-        .map_err(|error| format!("The selected backup file is not available: {error}"))?;
-    let before_preview = backup_digest(&source)?;
-    let summary = state
-        .storage
-        .preview_portable(&source)
-        .map_err(|error| error.to_string())?;
-    if backup_digest(&source)? != before_preview {
-        return Err(
-            "The selected backup changed while it was being checked. Choose it again.".to_string(),
-        );
-    }
-    let token = uuid::Uuid::new_v4().to_string();
-    *state
-        .pending_restore
-        .lock()
-        .map_err(|_| "The backup chooser is temporarily unavailable".to_string())? =
-        Some(PendingRestore {
-            token: token.clone(),
-            source,
-            digest: before_preview,
-        });
-    Ok(Some(RestorePreview { token, summary }))
+        let selected = app
+            .dialog()
+            .file()
+            .add_filter("Prompt Library backup", &["zip"])
+            .set_directory(
+                state
+                    .attachments
+                    .directory()
+                    .parent()
+                    .unwrap()
+                    .join("recovery"),
+            )
+            .blocking_pick_file();
+        let Some(selected) = selected else {
+            return Ok(None);
+        };
+        let source = selected
+            .into_path()
+            .map_err(|error| format!("The selected backup file is not available: {error}"))?;
+        let selection = BackupSelection::capture(
+            &source,
+            state
+                .attachments
+                .directory()
+                .parent()
+                .ok_or("The local backup folder could not be located")?,
+        )?;
+        let mut summary = state
+            .storage
+            .preview_portable(selection.path())
+            .map_err(|error| error.to_string())?;
+        summary.path = source.to_string_lossy().to_string();
+        let token = uuid::Uuid::new_v4().to_string();
+        *state
+            .pending_restore
+            .lock()
+            .map_err(|_| "The backup chooser is temporarily unavailable".to_string())? =
+            Some(PendingRestore {
+                token: token.clone(),
+                selection,
+            });
+        Ok(Some(RestorePreview { token, summary }))
+    })
+    .await
 }
 
 #[tauri::command]
-fn restore_library(
-    state: State<'_, AppState>,
+async fn cancel_backup_restore(app: AppHandle, token: String) -> Result<(), String> {
+    library_worker(app, move |state| state.cancel_restore_selection(&token)).await
+}
+
+#[tauri::command]
+async fn restore_library(
     app: AppHandle,
     token: String,
     allow_incomplete: bool,
 ) -> Result<PortableBackupSummary, String> {
-    let _change = state.begin_change()?;
-    let pending = state
-        .pending_restore
-        .lock()
-        .map_err(|_| "The backup chooser is temporarily unavailable".to_string())?
-        .take()
-        .ok_or_else(|| "Choose a backup again before restoring".to_string())?;
-    if pending.token != token {
-        return Err("Choose a backup again before restoring".to_string());
-    }
-    if backup_digest(&pending.source)? != pending.digest {
-        return Err(
-            "The selected backup changed after preview. Choose it again before restoring."
-                .to_string(),
-        );
-    }
+    library_worker(app.clone(), move |state| {
+        let _change = state.begin_change()?;
+        let pending = state
+            .pending_restore
+            .lock()
+            .map_err(|_| "The backup chooser is temporarily unavailable".to_string())?
+            .take()
+            .ok_or_else(|| "Choose a backup again before restoring".to_string())?;
+        if pending.token != token {
+            return Err("Choose a backup again before restoring".to_string());
+        }
+        pending.selection.verify()?;
 
-    let recovering_startup = state
-        .startup_problem
-        .lock()
-        .map_err(|_| "The prompt library is temporarily unavailable".to_string())?
-        .is_some();
-    let mut current_data = state
-        .data
-        .lock()
-        .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
-    let outcome = state
-        .storage
-        .restore_portable(
-            &pending.source,
-            &current_data,
-            state.attachments.directory(),
-            recovering_startup,
-            allow_incomplete,
-        )
-        .map_err(|error| error.to_string())?;
-    *current_data = outcome.data;
-
-    if configure_shortcut(&app, &current_data.shortcut).is_err() {
-        current_data.shortcut = default_shortcut();
-        state
-            .storage
-            .save(&current_data)
-            .map_err(|error| error.to_string())?;
-        configure_shortcut(&app, &current_data.shortcut)?;
-    }
-
-    if recovering_startup {
-        *state
+        let recovering_startup = state
             .startup_problem
             .lock()
-            .map_err(|_| "The prompt library is temporarily unavailable".to_string())? = None;
-    }
+            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?
+            .is_some();
+        let mut current_data = state
+            .data
+            .lock()
+            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+        let outcome = state
+            .storage
+            .restore_portable(
+                pending.selection.path(),
+                &current_data,
+                state.attachments.directory(),
+                recovering_startup,
+                allow_incomplete,
+            )
+            .map_err(|error| state.replacement_error(error))?;
+        *current_data = outcome.data;
 
-    let _ = app.emit("folders-changed", ());
-    Ok(outcome.summary)
+        configure_shortcut_after_restore(&app, &current_data.shortcut);
+
+        if recovering_startup {
+            *state
+                .startup_problem
+                .lock()
+                .map_err(|_| "The prompt library is temporarily unavailable".to_string())? = None;
+        }
+
+        let _ = app.emit("folders-changed", ());
+        let mut summary = outcome.summary;
+        summary.path = pending.selection.source().to_string_lossy().to_string();
+        Ok(summary)
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -1327,37 +2077,42 @@ struct AppearanceSettingsInput {
 }
 
 #[tauri::command]
-fn set_appearance_settings(
-    state: State<'_, AppState>,
+async fn set_appearance_settings(
+    app: AppHandle,
     settings: AppearanceSettingsInput,
 ) -> Result<Settings, String> {
-    if !settings.background_filename.is_empty() && !valid_filename(&settings.background_filename) {
-        return Err("That background attachment name is not valid".to_string());
-    }
-    let _change = state.begin_change()?;
-    let (settings, previous_backgrounds) = {
-        let mut data = state
-            .data
-            .lock()
-            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
-        let previous_backgrounds = vec![
-            data.main_background.clone(),
-            data.sidebar_background.clone(),
-        ];
-        data.glass_mode = "apple".into();
-        data.surface_opacity = settings.surface_opacity.clamp(0.08, 0.98);
-        data.surface_brightness = settings.surface_brightness.clamp(0.72, 1.38);
-        data.card_opacity = settings.card_opacity.clamp(0.18, 0.96);
-        data.glass_blur = settings.glass_blur.clamp(6.0, 26.0);
-        data.background_visibility = settings.background_visibility.clamp(0.0, 1.0);
-        data.accent_color = normalize_accent_color(&settings.accent_color);
-        data.main_background = settings.background_filename.clone();
-        data.sidebar_background = settings.background_filename;
-        (snapshot_settings(&data), previous_backgrounds)
-    };
-    state.save()?;
-    state.cleanup_after_change(&previous_backgrounds);
-    Ok(settings)
+    library_worker(app, move |state| {
+        if !settings.background_filename.is_empty()
+            && !valid_filename(&settings.background_filename)
+        {
+            return Err("That background attachment name is not valid".to_string());
+        }
+        let _change = state.begin_library_change()?;
+        let (settings, previous_backgrounds) = {
+            let mut data = state
+                .data
+                .lock()
+                .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+            let previous_backgrounds = vec![
+                data.main_background.clone(),
+                data.sidebar_background.clone(),
+            ];
+            data.glass_mode = "apple".into();
+            data.surface_opacity = settings.surface_opacity.clamp(0.08, 0.98);
+            data.surface_brightness = settings.surface_brightness.clamp(0.72, 1.38);
+            data.card_opacity = settings.card_opacity.clamp(0.18, 0.96);
+            data.glass_blur = settings.glass_blur.clamp(6.0, 26.0);
+            data.background_visibility = settings.background_visibility.clamp(0.0, 1.0);
+            data.accent_color = normalize_accent_color(&settings.accent_color);
+            data.main_background = settings.background_filename.clone();
+            data.sidebar_background = settings.background_filename;
+            (snapshot_settings(&data), previous_backgrounds)
+        };
+        state.save()?;
+        state.cleanup_after_change(&previous_backgrounds);
+        Ok(settings)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1377,15 +2132,23 @@ fn open_quicksave_window(app: &AppHandle) {
         return;
     }
 
+    let webview_data_directory = app
+        .try_state::<WebviewDataDirectory>()
+        .and_then(|directory| directory.0.clone());
     let build_quicksave = || {
-        WebviewWindowBuilder::new(app, "quicksave", WebviewUrl::App("quicksave.html".into()))
-            .title("Quick Save")
-            .inner_size(460.0, 520.0)
-            .resizable(false)
-            .decorations(false)
-            .skip_taskbar(true)
-            .always_on_top(true)
-            .center()
+        let builder =
+            WebviewWindowBuilder::new(app, "quicksave", WebviewUrl::App("quicksave.html".into()))
+                .title("Quick Save")
+                .inner_size(460.0, 520.0)
+                .resizable(false)
+                .decorations(false)
+                .skip_taskbar(true)
+                .always_on_top(true)
+                .center();
+        match &webview_data_directory {
+            Some(directory) => builder.data_directory(directory.clone()),
+            None => builder,
+        }
     };
 
     let builder = if let Some(icon) = app.default_window_icon().cloned() {
@@ -1403,87 +2166,93 @@ fn open_quicksave_window(app: &AppHandle) {
 // ─── Organisation Commands ──────────────────────────────────────
 
 #[tauri::command]
-fn toggle_favorite(
-    state: State<'_, AppState>,
+async fn toggle_favorite(
+    app: AppHandle,
     folder_id: String,
     prompt_id: String,
 ) -> Result<Vec<Folder>, String> {
-    let _change = state.begin_change()?;
-    {
-        let mut data = state
-            .data
-            .lock()
-            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
-        let folder = data
-            .folders
-            .iter_mut()
-            .find(|folder| folder.id == folder_id)
-            .ok_or_else(|| "That folder could not be found".to_string())?;
-        let prompt = folder
-            .prompts
-            .iter_mut()
-            .find(|prompt| prompt.id == prompt_id)
-            .ok_or_else(|| "That prompt could not be found".to_string())?;
-        prompt.favorite = !prompt.favorite;
-    }
-    state.save()?;
-    state.folders()
+    library_worker(app, move |state| {
+        let _change = state.begin_library_change()?;
+        {
+            let mut data = state
+                .data
+                .lock()
+                .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+            let folder = data
+                .folders
+                .iter_mut()
+                .find(|folder| folder.id == folder_id)
+                .ok_or_else(|| "That folder could not be found".to_string())?;
+            let prompt = folder
+                .prompts
+                .iter_mut()
+                .find(|prompt| prompt.id == prompt_id)
+                .ok_or_else(|| "That prompt could not be found".to_string())?;
+            prompt.favorite = !prompt.favorite;
+        }
+        state.save()?;
+        state.folders()
+    })
+    .await
 }
 
 #[tauri::command]
-fn set_folder_color(
-    state: State<'_, AppState>,
+async fn set_folder_color(
+    app: AppHandle,
     id: String,
     color: String,
 ) -> Result<Vec<Folder>, String> {
-    if !(color.is_empty()
-        || (color.len() == 7
-            && color.starts_with('#')
-            && color[1..]
-                .chars()
-                .all(|character| character.is_ascii_hexdigit())))
-    {
-        return Err("Choose a valid folder colour".to_string());
-    }
-    let _change = state.begin_change()?;
-    {
-        let mut data = state
-            .data
-            .lock()
-            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
-        let folder = data
-            .folders
-            .iter_mut()
-            .find(|folder| folder.id == id)
-            .ok_or_else(|| "That folder could not be found".to_string())?;
-        folder.color = color;
-    }
-    state.save()?;
-    state.folders()
+    library_worker(app, move |state| {
+        if !(color.is_empty()
+            || (color.len() == 7
+                && color.starts_with('#')
+                && color[1..]
+                    .chars()
+                    .all(|character| character.is_ascii_hexdigit())))
+        {
+            return Err("Choose a valid folder colour".to_string());
+        }
+        let _change = state.begin_library_change()?;
+        {
+            let mut data = state
+                .data
+                .lock()
+                .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+            let folder = data
+                .folders
+                .iter_mut()
+                .find(|folder| folder.id == id)
+                .ok_or_else(|| "That folder could not be found".to_string())?;
+            folder.color = color;
+        }
+        state.save()?;
+        state.folders()
+    })
+    .await
 }
 
 #[tauri::command]
-fn reorder_folders(
-    state: State<'_, AppState>,
-    folder_ids: Vec<String>,
-) -> Result<Vec<Folder>, String> {
-    let _change = state.begin_change()?;
-    {
-        let mut data = state
-            .data
-            .lock()
-            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
-        let mut reordered: Vec<Folder> = Vec::new();
-        for id in &folder_ids {
-            if let Some(position) = data.folders.iter().position(|folder| &folder.id == id) {
-                reordered.push(data.folders.remove(position));
+async fn reorder_folders(app: AppHandle, folder_ids: Vec<String>) -> Result<Vec<Folder>, String> {
+    library_worker(app, move |state| {
+        let _change = state.begin_library_change()?;
+        {
+            let mut data = state
+                .data
+                .lock()
+                .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+            let mut reordered: Vec<Folder> = Vec::new();
+            for id in &folder_ids {
+                if let Some(position) = data.folders.iter().position(|folder| &folder.id == id) {
+                    reordered.push(data.folders.remove(position));
+                }
             }
+            reordered.append(&mut data.folders);
+            data.folders = reordered;
         }
-        reordered.append(&mut data.folders);
-        data.folders = reordered;
-    }
-    state.save()?;
-    state.folders()
+        state.save()?;
+        state.folders()
+    })
+    .await
 }
 
 // ─── Window Controls ────────────────────────────────────────────
@@ -1518,6 +2287,17 @@ fn window_close(app: AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Portable mode is decided before any window exists. Only the Windows
+    // release ships the marker.
+    let portable_dir = if cfg!(windows) {
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().and_then(portable::data_dir))
+    } else {
+        None
+    };
+    let portable_ready = portable_dir.as_deref().map(portable::prepare);
+
     tauri::Builder::default()
         // Must be registered first so a second launch is intercepted before any
         // state is built.
@@ -1542,14 +2322,33 @@ pub fn run() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--autostart"]),
         ))
-        .setup(|app| {
-            let app_data_dir = app
-                .path()
-                .app_data_dir()
-                .expect("Failed to get app data dir");
+        .setup(move |app| {
+            if let (Some(dir), Some(Err(error))) = (&portable_dir, &portable_ready) {
+                // Never fall back to the per-user folder here: that would
+                // quietly start a second library and hide this one.
+                use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                eprintln!("Portable data folder is not writable: {error}");
+                let handle = app.handle().clone();
+                app.dialog()
+                    .message(portable::unwritable_message(dir))
+                    .title("Prompt Library Desktop")
+                    .kind(MessageDialogKind::Error)
+                    .show(move |_| handle.exit(1));
+                return Ok(());
+            }
+            let app_data_dir = match &portable_dir {
+                Some(dir) => dir.clone(),
+                None => app
+                    .path()
+                    .app_data_dir()
+                    .expect("Failed to get app data dir"),
+            };
             fs::create_dir_all(&app_data_dir)?;
+            if let Err(error) = BackupSelection::cleanup_abandoned(&app_data_dir) {
+                eprintln!("Could not clean up a temporary backup selection: {error}");
+            }
 
-            let (storage, data, startup_problem) =
+            let (storage, data, mut startup_problem) =
                 match LibraryStorage::load_or_initialize(&app_data_dir) {
                     Ok((storage, data)) => (storage, data, None),
                     Err(error) => (
@@ -1558,9 +2357,22 @@ pub fn run() {
                         Some(error.to_string()),
                     ),
                 };
-            let attachments = AttachmentStore::new(app_data_dir.join("images"))?;
+            let image_directory = app_data_dir.join("images");
+            if portable_dir.is_some() {
+                app.asset_protocol_scope()
+                    .allow_directory(&image_directory, true)?;
+            }
+            let attachments = match AttachmentStore::new(image_directory.clone()) {
+                Ok(store) => store,
+                Err(error) => {
+                    startup_problem.get_or_insert_with(|| format!("Your library files were kept, but the image folder could not be opened: {error}. Use library recovery or contact support"));
+                    AttachmentStore::for_directory(image_directory)
+                }
+            };
+            let mut runtime_status = RuntimeStatus::default();
             if startup_problem.is_none() {
                 if let Err(error) = attachments.cleanup_orphaned_content_files(&data) {
+                    runtime_status.attachment_cleanup_warning = true;
                     eprintln!(
                         "Could not clean up attachments left by an interrupted edit: {error}"
                     );
@@ -1577,12 +2389,34 @@ pub fn run() {
                 attachments,
                 startup_problem: Mutex::new(startup_problem),
                 pending_restore: Mutex::new(None),
+                runtime_status: Mutex::new(runtime_status),
+                support_preview: Mutex::new(None),
+                retained_copies: Mutex::new(Vec::new()),
+                retained_removal: Mutex::new(None),
             });
 
-            if let Some(window) = app.get_webview_window("main") {
-                if let Some(icon) = app.default_window_icon().cloned() {
-                    let _ = window.set_icon(icon);
-                }
+            // The main window is declared with `"create": false` so that it is
+            // built here, after the library state exists, and so that portable
+            // mode can keep the webview profile beside the library instead of
+            // in the per-user folder.
+            let webview_data_directory = portable_dir.as_ref().map(|dir| dir.join("webview"));
+            app.manage(WebviewDataDirectory(webview_data_directory.clone()));
+            let main_window_config = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|window| window.label == "main")
+                .cloned()
+                .ok_or("The main window is missing from the application configuration")?;
+            let main_window = WebviewWindowBuilder::from_config(app.handle(), &main_window_config)?;
+            let main_window = match webview_data_directory {
+                Some(directory) => main_window.data_directory(directory),
+                None => main_window,
+            };
+            let window = main_window.build()?;
+            if let Some(icon) = app.default_window_icon().cloned() {
+                let _ = window.set_icon(icon);
             }
 
             // ─── System Tray ───
@@ -1622,22 +2456,9 @@ pub fn run() {
                 })
                 .build(app)?;
 
-            // ─── Global Shortcut ───
-            use tauri_plugin_global_shortcut::GlobalShortcutExt;
-            let app_handle = app.handle().clone();
+            // Activate preferences consistently and expose fallback/unavailable state.
             if library_ready {
-                if let Ok(shortcut) = shortcut_str.parse::<tauri_plugin_global_shortcut::Shortcut>()
-                {
-                    let _ = app.global_shortcut().on_shortcut(
-                        shortcut,
-                        move |_app, _shortcut, event| {
-                            if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
-                                // Emit event instead of directly creating window to avoid deadlock
-                                let _ = app_handle.emit("open-quicksave", ());
-                            }
-                        },
-                    );
-                }
+                configure_shortcut_after_restore(app.handle(), &shortcut_str);
             }
 
             // Listen for the quicksave event on the main thread
@@ -1660,6 +2481,17 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_library_status,
             get_library_health,
+            get_runtime_status,
+            list_retained_copies,
+            keep_current_recovery_copy,
+            preview_retained_copy,
+            review_retained_removal,
+            cancel_retained_removal,
+            remove_retained_copy,
+            prepare_support_report,
+            cancel_support_report,
+            save_support_report,
+            retry_attachment_cleanup,
             recover_latest_automatic_backup,
             start_fresh_library,
             get_folders,
@@ -1675,6 +2507,7 @@ pub fn run() {
             reorder_folders,
             save_image,
             get_image_path,
+            get_image_preview,
             select_images,
             read_clipboard_image,
             discard_attachments,
@@ -1685,6 +2518,7 @@ pub fn run() {
             set_appearance_settings,
             backup_library,
             choose_backup_for_restore,
+            cancel_backup_restore,
             restore_library,
             add_starter_prompts,
             reset_library,

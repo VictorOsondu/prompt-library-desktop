@@ -1065,7 +1065,7 @@ body {
   background: var(--bg-surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  color: var(--success);
+  color: var(--text-primary);
   font-size: 13px;
   font-weight: 600;
   z-index: 2000;
@@ -7158,6 +7158,8 @@ Final Settings + Shell Stability
 }
 
 .recovery-card {
+  max-height: calc(100vh - 56px);
+  overflow-y: auto;
   width: min(520px, calc(100vw - 40px));
   padding: 30px;
   border: 1px solid var(--border);
@@ -7392,4 +7394,238 @@ body.window-maximized {
   grid-column: 1 / -1;
   justify-self: center;
   margin: 8px 0 24px;
+}
+
+/* Local help and a reviewable, optional support report. */
+.operations-status,
+.operations-help {
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.operations-status.has-warning {
+  color: var(--warning, #d99a2b);
+}
+.operations-help summary {
+  cursor: pointer;
+  font-weight: 650;
+  padding: 8px 0;
+}
+.operations-help p {
+  margin: 12px 0;
+}
+.support-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 6000;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.65);
+}
+.support-overlay.active {
+  display: flex;
+}
+.support-card {
+  width: min(620px, 100%);
+  max-height: calc(100vh - 40px);
+  overflow-y: auto;
+  padding: 24px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.support-card textarea {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 12px;
+  max-height: 35vh;
+  resize: vertical;
+  background: var(--bg-base);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  font-size: 12px;
+}
+.support-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+}
+.support-actions button,
+.review-support-btn {
+  padding: 9px 14px;
+  cursor: pointer;
+}
+.operations-banner:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  flex-shrink: 0;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.operations-banner span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.operations-banner button {
+  flex-shrink: 0;
+  padding: 8px 10px;
+  cursor: pointer;
+}
+
+.support-action {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  font: inherit;
+  font-weight: 650;
+}
+.support-action-secondary {
+  background: var(--bg-base);
+  color: var(--text-primary);
+}
+.support-action-primary {
+  background: #1b5b93;
+  color: #fff;
+}
+.support-action-primary:hover:not(:disabled) {
+  background: #174b7a;
+}
+.support-action:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+/* Recovery inventory uses opaque surfaces and explicitly scoped controls. */
+.retained-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 3600;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.65);
+}
+.retained-overlay.active {
+  display: flex;
+}
+.retained-card {
+  overflow-anchor: none;
+  width: min(720px, 100%);
+  max-height: calc(100vh - 40px);
+  overflow-y: auto;
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.retained-card > p {
+  margin: 12px 0;
+}
+.retained-copy {
+  margin: 14px 0;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+}
+.retained-copy h3 {
+  margin-bottom: 8px;
+  font-size: 15px;
+}
+.retained-copy-note {
+  margin: 8px 0;
+}
+.retained-copy select {
+  display: block;
+  max-width: 100%;
+  margin: 6px 0 12px;
+  padding: 8px;
+  background: var(--bg-base);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+}
+.retained-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 12px;
+}
+.retained-actions button,
+.retained-open-btn {
+  padding: 9px 14px;
+  cursor: pointer;
+}
+
+#retainedControls {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-base);
+}
+
+/* Originals open only by choice; grids use bounded, still-image previews. */
+.image-preview-open {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.image-preview-item > .image-preview-open {
+  width: 100%;
+  height: 100%;
+}
+.card-image-open {
+  height: 56px;
+  flex: 0 0 56px;
+  border-radius: var(--radius-sm);
+}
+.card-images-more {
+  flex: 0 0 auto;
+  align-self: center;
+  padding: 6px;
+  color: var(--text-secondary);
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+/* Keep overflowing card grids at their content height instead of shrinking rows. */
+.prompt-grid {
+  grid-auto-rows: max-content;
+}
+.card-images {
+  flex-shrink: 0;
+}
+
+/* Reveal contextual actions for keyboard users as well as pointer users. */
+.prompt-card:focus-within .card-btn {
+  opacity: 1;
+  transform: scale(1);
+}
+.image-preview-item:focus-within .image-preview-remove {
+  opacity: 1;
 }

@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "date_utc": "2026-11-09T12:07:08.386810+00:00",
+  "source_sha256": "fda2b0ceb6436a150459a8591494efa136fe231c688b8c124c65c6b24490f505",
+  "git_revision": "247c1e6b5975694a755b3d11fba60565e21e9aff",
+  "dirty": true,
+  "environment": {
+    "platform": "darwin",
+    "architecture": "arm64",
+    "node": "v20.12.2",
+    "os_version": "macOS 26.6.2 (25G83)",
+    "rust": "1.96.0",
+    "cargo": "1.96.0"
+  },
+  "scope": "Local core and stubbed browser regressions; no native installer/clean-machine acceptance",
+  "tests": {
+    "node": 16,
+    "rust": 63
+  },
+  "checks": [
+    {
+      "command": "npm run check",
+      "exit_code": 0,
+      "log": "check.txt",
+      "log_sha256": "8cc8b7ae132ea93e9c8b6c61d4b0c2431b50717058bd76d875b105ba5152c17b"
+    },
+    {
+      "command": "npm test",
+      "exit_code": 0,
+      "log": "tests.txt",
+      "log_sha256": "6e1e1590ad4e6879cebd3658778774afea7882d676adbb2602f5a8ad1bfa2823"
+    },
+    {
+      "command": "cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings",
+      "exit_code": 0,
+      "log": "clippy.txt",
+      "log_sha256": "232905cf4b720dc8305bc1b532c1873356b876b003ca11160be4956cd8f490ca"
+    },
+    {
+      "command": "PLAYWRIGHT_EXECUTABLE_PATH='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' npm run check:layout",
+      "exit_code": 0,
+      "log": "browser.txt",
+      "log_sha256": "e0fa7392a41a763985ce45b95d657a386da09cf0faa5e2d74ade6f1b5460666d"
+    },
+    {
+      "command": "git diff --check",
+      "exit_code": 0
+    },
+    {
+      "command": "node --check scripts/readiness-snapshot.mjs && node --check scripts/check-layout.mjs",
+      "exit_code": 0
+    }
+  ],
+  "packaged_artifacts": [],
+  "not_verified": [
+    "Windows execution",
+    "Intel/minimum-macOS execution",
+    "clean-machine installation and upgrade",
+    "native dialogs and OS shortcut conflicts",
+    "screen readers",
+    "dependency audit for this source candidate",
+    "performance budgets",
+    "signing/notarization",
+    "non-technical user trial"
+  ]
+}

@@ -1,0 +1,101 @@
+{
+  "schema_version": 1,
+  "date_utc": "2026-11-09T13:00:55.184722+00:00",
+  "source_sha256": "e18c4eaedd23e6f14e15b2b5d592669243835dc40de400ee91c0e8a244a5ecbc",
+  "git_revision": "247c1e6b5975694a755b3d11fba60565e21e9aff",
+  "dirty": true,
+  "environment": {
+    "platform": "darwin",
+    "architecture": "arm64",
+    "node": "v24.22.2",
+    "os_version": "macOS 26.6.2 (25G83)",
+    "rust": "1.96.0",
+    "cargo": "1.96.0",
+    "tauri_cli": "2.11.4",
+    "playwright": "1.62.1",
+    "rust_toolchain": "1.96.0-aarch64-apple-darwin (project override)"
+  },
+  "scope": "Local automated tests, stubbed browser regressions, workflow/tool pin checks, and ARM64 artifact/container inspection; no clean-machine/native journey acceptance",
+  "counts": {
+    "node_tests_passed": 19,
+    "rust_tests_passed": 76,
+    "rust_child_fixture_ignored_by_parent_suite": 1,
+    "actual_subprocess_termination_scenarios": 26
+  },
+  "checks": [
+    {
+      "command": "npm run check",
+      "exit_code": 0,
+      "log": "check-batch-2-final.txt",
+      "log_sha256": "a2cb372bcdc8614c896b68d499580cb28d6b4f20b7cee8cd26ed664ac633b1c5"
+    },
+    {
+      "command": "npm test",
+      "exit_code": 0,
+      "log": "tests-batch-2-pinned-final.txt",
+      "log_sha256": "06755ec3a9c11651c72bd85ed842eb9a6ea7e44905810bd46816dd4aa42e07a7"
+    },
+    {
+      "command": "cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings",
+      "exit_code": 0,
+      "log": "clippy-batch-2-pinned.txt",
+      "log_sha256": "87f21480ed7fbb293295cab137113ae699b489a60624b0f5d7ca1399fe42180f"
+    },
+    {
+      "command": "npm run build -- --bundles app",
+      "exit_code": 0,
+      "log": "build-macos-app-batch-2.txt",
+      "log_sha256": "300726c316f4bff7df9aa9c97fa8be9239392b2ecc21d93f6117f22d647c4f7a"
+    },
+    {
+      "command": "npm run build -- --ci --bundles dmg -- --locked (outside sandbox)",
+      "exit_code": 0,
+      "log": "build-macos-dmg-outside-sandbox-batch-2.txt",
+      "log_sha256": "521945fa4dd892e9405577ef1db956d6e39ce365549703e7ed2e2222e80b9239"
+    },
+    {
+      "command": "YAML syntax for CI, release and Dependabot",
+      "exit_code": 0,
+      "log": "workflow-yaml-batch-2.txt",
+      "log_sha256": "e7bf5aa48d50ce1e1c8a9f25ff021da4f0079e9dd007fad187dfae67e13bafdd"
+    },
+    {
+      "command": "git diff --check",
+      "exit_code": 0
+    }
+  ],
+  "artifact_inspection": {
+    "record": "macos-artifact-batch-2.json",
+    "record_sha256": "95e47359735489b0ddb3838c1bebf49b563430b79813f16a8bef08b145d24033",
+    "artifact_sha256": "ae808ca2d03d8876377acc355e5588c2bfd28bf68fab4e22682637f6deb71394",
+    "status": "checksum/identity/architecture/read-only container checks passed; not launched or installed"
+  },
+  "build_failures_resolved_by_environment": {
+    "default_sandbox_build": "bundle_dmg.sh failed: hdiutil create - Device not configured",
+    "CI_mode_sandbox_build": "same hdiutil failure",
+    "outside_sandbox_locked_build": "passed"
+  },
+  "pending_checks": [],
+  "not_verified": [
+    "Windows and Intel/minimum-macOS execution",
+    "clean-machine installation/upgrade/uninstall",
+    "native dialogs and OS shortcut conflicts",
+    "screen readers",
+    "fresh RustSec results for this source candidate",
+    "performance budgets",
+    "publisher signing and notarization",
+    "non-technical user trial",
+    "GitHub workflow execution on platform runners"
+  ],
+  "follow_up_checks": [
+    {
+      "command": "npm run check:layout using installed Chrome outside sandbox",
+      "exit_code": 0,
+      "source_sha256": "e18c4eaedd23e6f14e15b2b5d592669243835dc40de400ee91c0e8a244a5ecbc",
+      "date_utc": "2026-11-09T13:38:20.402127+00:00",
+      "log": "browser-batch-2-approved.txt",
+      "log_sha256": "e0fa7392a41a763985ce45b95d657a386da09cf0faa5e2d74ade6f1b5460666d",
+      "authorization": "User continued after explicit browser-test approval request."
+    }
+  ]
+}

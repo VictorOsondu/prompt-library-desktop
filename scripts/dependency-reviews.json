@@ -1,0 +1,111 @@
+{
+  "schema_version": 1,
+  "reviewed_on": "2026-11-10",
+  "expires_on": "2026-12-10",
+  "reviews": [
+    {
+      "id": "RUSTSEC-2025-0057",
+      "kind": "unmaintained",
+      "package": "fxhash",
+      "version": "0.2.1",
+      "condition": "maintenance",
+      "reason": "Framework CSS/URL-pattern dependency chain; this is an unmaintained warning, not a reported vulnerability. Track upstream replacement; do not infer memory-safety assurance."
+    },
+    {
+      "id": "RUSTSEC-2026-0441",
+      "kind": "unmaintained",
+      "package": "pin-utils",
+      "version": "0.1.0",
+      "condition": "inactive",
+      "reason": "Absent from all supported macOS/Windows target graphs; Linux is not a supported release platform."
+    },
+    {
+      "id": "RUSTSEC-2024-0370",
+      "kind": "unmaintained",
+      "package": "proc-macro-error",
+      "version": "1.0.4",
+      "condition": "inactive",
+      "reason": "Absent from all supported macOS/Windows target graphs; Linux is not a supported release platform."
+    },
+    {
+      "id": "RUSTSEC-2025-0081",
+      "kind": "unmaintained",
+      "package": "unic-char-property",
+      "version": "0.9.0",
+      "condition": "maintenance",
+      "reason": "Framework CSS/URL-pattern dependency chain; this is an unmaintained warning, not a reported vulnerability. Track upstream replacement; do not infer memory-safety assurance."
+    },
+    {
+      "id": "RUSTSEC-2025-0075",
+      "kind": "unmaintained",
+      "package": "unic-char-range",
+      "version": "0.9.0",
+      "condition": "maintenance",
+      "reason": "Framework CSS/URL-pattern dependency chain; this is an unmaintained warning, not a reported vulnerability. Track upstream replacement; do not infer memory-safety assurance."
+    },
+    {
+      "id": "RUSTSEC-2025-0080",
+      "kind": "unmaintained",
+      "package": "unic-common",
+      "version": "0.9.0",
+      "condition": "maintenance",
+      "reason": "Framework CSS/URL-pattern dependency chain; this is an unmaintained warning, not a reported vulnerability. Track upstream replacement; do not infer memory-safety assurance."
+    },
+    {
+      "id": "RUSTSEC-2025-0100",
+      "kind": "unmaintained",
+      "package": "unic-ucd-ident",
+      "version": "0.9.0",
+      "condition": "maintenance",
+      "reason": "Framework CSS/URL-pattern dependency chain; this is an unmaintained warning, not a reported vulnerability. Track upstream replacement; do not infer memory-safety assurance."
+    },
+    {
+      "id": "RUSTSEC-2025-0098",
+      "kind": "unmaintained",
+      "package": "unic-ucd-version",
+      "version": "0.9.0",
+      "condition": "maintenance",
+      "reason": "Framework CSS/URL-pattern dependency chain; this is an unmaintained warning, not a reported vulnerability. Track upstream replacement; do not infer memory-safety assurance."
+    },
+    {
+      "id": "RUSTSEC-2026-0371",
+      "kind": "unmaintained",
+      "package": "zbus_names",
+      "version": "4.3.4",
+      "condition": "inactive",
+      "reason": "Absent from all supported macOS/Windows target graphs; Linux is not a supported release platform."
+    },
+    {
+      "id": "RUSTSEC-2026-0370",
+      "kind": "unmaintained",
+      "package": "zvariant",
+      "version": "5.15.0",
+      "condition": "inactive",
+      "reason": "Absent from all supported macOS/Windows target graphs; Linux is not a supported release platform."
+    },
+    {
+      "id": "RUSTSEC-2026-0372",
+      "kind": "unmaintained",
+      "package": "zvariant_derive",
+      "version": "5.15.0",
+      "condition": "inactive",
+      "reason": "Absent from all supported macOS/Windows target graphs; Linux is not a supported release platform."
+    },
+    {
+      "id": "RUSTSEC-2024-0429",
+      "kind": "unsound",
+      "package": "glib",
+      "version": "0.18.5",
+      "condition": "inactive",
+      "reason": "Absent from all supported macOS/Windows target graphs; Linux is not a supported release platform."
+    },
+    {
+      "id": "RUSTSEC-2026-0097",
+      "kind": "unsound",
+      "package": "rand",
+      "version": "0.7.3",
+      "condition": "rand_without_log",
+      "reason": "The log feature required by the advisory is disabled on every supported target."
+    }
+  ]
+}

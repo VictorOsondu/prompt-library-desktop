@@ -1,0 +1,48 @@
+{
+  "app": "src-tauri/target/release/bundle/macos/Prompt Library Desktop.app",
+  "app_inspection": {
+    "identifier": "com.promptlibrary.desktop",
+    "version": "1.0.0",
+    "executable_sha256": "721dbca7a0ea0ce970ade1f8e5cdc4d26f3058488664974593b41029067ecb56",
+    "architecture": "<repo>/src-tauri/target/release/bundle/macos/Prompt Library Desktop.app/Contents/MacOS/prompt-library: Mach-O 64-bit executable arm64",
+    "resource_verification_exit_code": 0,
+    "resource_verification": "",
+    "identity": "Executable=<repo>/src-tauri/target/release/bundle/macos/Prompt Library Desktop.app/Contents/MacOS/prompt-library\nIdentifier=com.promptlibrary.desktop\nFormat=app bundle with Mach-O thin (arm64)\nCodeDirectory v=20500 size=34394 flags=0x10002(adhoc,runtime) hashes=1068+3 location=embedded\nSignature=adhoc\nInfo.plist entries=14\nTeamIdentifier=not set\nRuntime Version=26.5.0\nSealed Resources version=2 rules=13 files=3\nInternal requirements count=0 size=12\n",
+    "files": [
+      {
+        "path": "Contents/Info.plist",
+        "sha256": "8b289c6859c15f7d352307f071d967e728480de4ece8f13e91396093f425cdbc"
+      },
+      {
+        "path": "Contents/MacOS/prompt-library",
+        "sha256": "721dbca7a0ea0ce970ade1f8e5cdc4d26f3058488664974593b41029067ecb56"
+      },
+      {
+        "path": "Contents/Resources/Prompt Library Desktop.icns",
+        "sha256": "9ddd54514e2d54bdb3ca4dca6810688443bd0221d708f97b1a8458097c80c656"
+      },
+      {
+        "path": "Contents/Resources/licenses/LICENSE.txt",
+        "sha256": "2eb83a6944817118ec5ec3381672e33b467904a606090dc370dae9a2229bbced"
+      },
+      {
+        "path": "Contents/Resources/licenses/NOTICE.txt",
+        "sha256": "e528faf2a317181c437d9a7585b01594d05437e18b986e389c51ac5e4a4438a5"
+      },
+      {
+        "path": "Contents/_CodeSignature/CodeResources",
+        "sha256": "c975ed1739deb85a9a181fc721d29ca9c81543019bc4cbca0f3eb1fd79488dd9"
+      }
+    ],
+    "manifest_sha256": "c658ca52ad764b38f3820c4adcb6e381d583fe1b91b3422269e384d94ad0bee8",
+    "test_environment_hooks_present": false,
+    "project_license_resources_match_source": true,
+    "test_compatibility_fixtures_present": false
+  },
+  "dmg": "src-tauri/target/release/bundle/dmg/Prompt Library Desktop_1.0.0_aarch64.dmg",
+  "dmg_sha256": "086b208f376dadb7c8bebac9c4995e387a236d5184a155b9cea98d91e50d7721",
+  "hdiutil_verify": "Checksumming Protective Master Boot Record (MBR : 0)\u2026\nProtective Master Boot Record (MBR :: verified CRC32 $5CC4986F\nChecksumming GPT Header (Primary GPT Header : 1)\u2026\n GPT Header (Primary GPT Header : 1): verified CRC32 $E6849966\nChecksumming GPT Partition Data (Primary GPT Table : 2)\u2026\nGPT Partition Data (Primary GPT Tabl: verified CRC32 $E0E3E567\nChecksumming  (Apple_Free : 3)\u2026\n                    (Apple_Free : 3): verified CRC32 $00000000\nChecksumming disk image (Apple_HFS : 4)\u2026\n          disk image (Apple_HFS : 4): verified CRC32 $E9632039\nChecksumming  (Apple_Free : 5)\u2026\n                    (Apple_Free : 5): verified CRC32 $00000000\nChecksumming GPT Partition Data (Backup GPT Table : 6)\u2026\nGPT Partition Data (Backup GPT Table: verified CRC32 $E0E3E567\nChecksumming GPT Header (Backup GPT Header : 7)\u2026\n  GPT Header (Backup GPT Header : 7): verified CRC32 $AE14298B\nverified CRC32 $4C4D5A05\nhdiutil: verify: checksum of \"<repo>/src-tauri/target/release/bundle/dmg/Prompt Library Desktop_1.0.0_aarch64.dmg\" is VALID\n",
+  "mounted_resources_match_app": true,
+  "mount_detached": true,
+  "scope": "Local macOS arm64 build, ad hoc resource sealing and read-only container inspection. No app launched or installed. No Developer ID, notarization, Gatekeeper or clean-machine acceptance implied."
+}

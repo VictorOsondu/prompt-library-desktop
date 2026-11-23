@@ -1,0 +1,125 @@
+{
+  "schema_version": 1,
+  "recorded_utc": "2026-11-10T06:04:33.137476+00:00",
+  "candidate": {
+    "manifest": "source-batch-7.json",
+    "manifest_sha256": "44663a5be5fa6cee95b88bc175386b2e95ef10d056607317c46daec2a42e59b9",
+    "source_sha256": "64ca548b699f636fc3835fa4f8d1df095db6b4bc2b08d3e7c6ca3737b3077276",
+    "git_revision": "247c1e6b5975694a755b3d11fba60565e21e9aff",
+    "dirty": true
+  },
+  "environment": {
+    "platform": "macOS 26.6.2 arm64",
+    "cpu": "Apple M1",
+    "memory_bytes": 8589934592,
+    "node": "24.22.2",
+    "rust": "1.96.0",
+    "fixture_scope": "Disposable synthetic libraries and stubbed browser IPC. App/DMG built and inspected read-only; no native app launched or live library accessed."
+  },
+  "test_counts": {
+    "node_tests_passed": 33,
+    "rust_tests_passed": 132,
+    "ignored_fixtures": 2,
+    "actual_subprocess_termination_scenarios": 28
+  },
+  "checks": [
+    {
+      "command": "npm run check",
+      "exit_code": 0,
+      "log": "check-batch-7.txt",
+      "log_sha256": "ddf84886761b0add3e5dcab6bfb76cd73edae4234f8239f3ff3c4db2e7473af2"
+    },
+    {
+      "command": "npm test",
+      "exit_code": 0,
+      "log": "tests-batch-7.txt",
+      "log_sha256": "d62e1662120ba83a66849383ed1c2ed458d55d7e8a08a2ba19f728661f8d061c"
+    },
+    {
+      "command": "cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings",
+      "exit_code": 0,
+      "log": "clippy-batch-7.txt",
+      "log_sha256": "8a36aed3c969fef6e526fea85cea6c6a455f9732f9bba932f7c25ffcff3e84f2"
+    },
+    {
+      "command": "npm run check:layout; isolated Chrome; READINESS_EVIDENCE_PREFIX=batch-7-final",
+      "exit_code": 0,
+      "log": "layout-batch-7.txt",
+      "log_sha256": "1d0923c0548b0fc2242ab9b8cff24aabba41f74b491f4a1bce5efcf49e0a4e74"
+    },
+    {
+      "command": "git diff --check",
+      "exit_code": 0,
+      "log": "diff-check-batch-7.txt",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": "node scripts/check-dependency-policy.mjs --database <identified clean official RustSec clone>",
+      "exit_code": 0,
+      "log": "dependency-policy-batch-7.json",
+      "log_sha256": "854a304520f29b06bedf545719876a45f63bd51be2993dff4fddd8462fb1ae4d"
+    },
+    {
+      "command": "npm run build -- --ci --bundles app,dmg -- --locked",
+      "exit_code": 0,
+      "log": "build-macos-batch-7.txt",
+      "log_sha256": "dce525931e5347a80c290ffb1c4a454878a9ddbf745108ebbb810ff787170ced"
+    },
+    {
+      "command": "python3 docs/readiness/evidence/inspect-macos-batch-7.py",
+      "exit_code": 0,
+      "log": "artifact-inspection-batch-7.txt",
+      "log_sha256": "16b8bf4c93c5bfb6cb579eb051558dc923e18911a2c92c438f27eebbb06282c1"
+    }
+  ],
+  "security_audit": {
+    "database_commit": "d9cb059f3217db87aeccd190b81eaffe8cc29cb9",
+    "tool": "cargo-audit 0.22.2",
+    "vulnerability_entries": 0,
+    "reviewed_warnings": 13,
+    "warning_review_expiry": "2026-12-10",
+    "limitations": "Advisory scan against the supplied clean snapshot. CI fetches it freshly. Registry yanked checks are skipped; known previously yanked versions are rejected. Metadata/feature checks do not establish native platform acceptance."
+  },
+  "performance": [
+    {
+      "report": "performance-text-batch-7.json",
+      "sha256": "cd9bea99b38d89bf05154fe9ba317bfb82c5694d9fe404c9e8bf4418244c9593"
+    },
+    {
+      "report": "performance-images-batch-7.json",
+      "sha256": "2fc4d553f6e343a53837110f85b1c506044de4fe966ba9f28cbaa7e0067cb719"
+    },
+    {
+      "report": "performance-near-limit-batch-7.json",
+      "sha256": "cec165c950fa291181053b267f3b9c2eeb1b7afc9c8f46173dad2d0c75212622"
+    },
+    {
+      "report": "performance-renderer-batch-7.json",
+      "sha256": "3729f514c873dab485fdaa486b7fe24ee3baca223264bbfedd1ac283573c1074"
+    }
+  ],
+  "artifacts": {
+    "report": "macos-artifacts-batch-7.json",
+    "sha256": "6e6d62c3b1bc066f09098a8b53276241fae810bdaf31c4cde87e3fc1e39f6e44",
+    "dmg_sha256": "b54bbf5b99d8bb3df58fa75b27173d49d5879f63836f0d015dd13a58210791dc",
+    "publisher_status": "Ad hoc sealing only; no verified publisher signature or notarization."
+  },
+  "decision": "Private validation candidate only. Native Windows/Intel/minimum-OS, accessibility, cross-window, clean-machine and user acceptance remain unverified. Snapshot scheduling, performance/resource budgets and full dependency notice/SBOM inventory remain open. Not approved for production.",
+  "performance_probe_preparation": [
+    {
+      "command": "node scripts/measure-storage.mjs --images 0 (initial attempt)",
+      "exit_code": 1,
+      "result": "Compilation timeout before any measurements; no timing result accepted.",
+      "log": "performance-compile-timeout-batch-7.txt",
+      "log_sha256": "867602511acb4877c8e6228528c88ecf9271c21a9a40a8de9d08bf16318f9e64"
+    },
+    {
+      "command": "cargo test --release --locked --manifest-path src-tauri/Cargo.toml --no-run",
+      "exit_code": 0,
+      "log": "performance-probe-compile-batch-7.txt",
+      "log_sha256": "cd3945e3e62b12324f62b2ff12294127464c808a685e91e673858c1fe6ced3b4"
+    }
+  ],
+  "performance_scope_report": "performance-batch-7.md",
+  "remaining_performance_fixture_directories": 0
+}

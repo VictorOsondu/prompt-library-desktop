@@ -1,0 +1,30 @@
+{
+  "architecture": "aarch64",
+  "cases": [
+    {
+      "export_ms": 1131.686083,
+      "folders": 20,
+      "image_bytes": 221473362,
+      "image_count": 11,
+      "initial_save_ms": 1202.749333,
+      "name": "typical_with_images",
+      "preview_ms": 1203.898375,
+      "prompts": 1000,
+      "retained_fixture_bytes": 1334358552,
+      "save_including_snapshot": {
+        "median_ms": 1165.9689170000001,
+        "p95_ms": 1250.569416,
+        "sample_count": 3,
+        "samples_ms": [
+          1250.569416,
+          1165.9689170000001,
+          1120.193458
+        ]
+      }
+    }
+  ],
+  "image_mode_mb": 200,
+  "limitations": "Warm filesystem cache; storage calls only. No native startup/IPC, renderer, memory, or clean-machine claim. Small samples are preliminary measurements.",
+  "profile": "release",
+  "schema_version": 1
+}

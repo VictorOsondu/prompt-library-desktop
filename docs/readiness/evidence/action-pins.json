@@ -1,0 +1,53 @@
+{
+  "resolved_utc_date": "2026-11-09",
+  "refs": [
+    {
+      "repository": "actions/checkout",
+      "ref": "tags/v4",
+      "sha": "11d5960a326750d5838078e36cf38b85af677262",
+      "source": "https://api.github.com/repos/actions/checkout/git/ref/tags/v4"
+    },
+    {
+      "repository": "actions/setup-node",
+      "ref": "tags/v4",
+      "sha": "49933ea5288caeca8642d1e84afbd3f7d6820020",
+      "source": "https://api.github.com/repos/actions/setup-node/git/ref/tags/v4"
+    },
+    {
+      "repository": "actions/upload-artifact",
+      "ref": "tags/v4",
+      "sha": "ea165f8d65b6e75b540449e92b4886f43607fa02",
+      "source": "https://api.github.com/repos/actions/upload-artifact/git/ref/tags/v4"
+    },
+    {
+      "repository": "actions/download-artifact",
+      "ref": "tags/v4",
+      "sha": "d3f86a106a0bac45b974a628896c90dbdf5c8093",
+      "source": "https://api.github.com/repos/actions/download-artifact/git/ref/tags/v4"
+    },
+    {
+      "repository": "dtolnay/rust-toolchain",
+      "ref": "heads/stable",
+      "sha": "b725eda525362e7cf34af9a7243cac1e3f01a7ec",
+      "source": "https://api.github.com/repos/dtolnay/rust-toolchain/git/ref/heads/stable"
+    },
+    {
+      "repository": "Swatinem/rust-cache",
+      "ref": "tags/v2",
+      "sha": "d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+      "source": "https://api.github.com/repos/Swatinem/rust-cache/git/ref/tags/v2"
+    },
+    {
+      "repository": "rustsec/audit-check",
+      "ref": "tags/v2.0.0",
+      "sha": "69366f33c96575abad1ee0dba8212993eecbe998",
+      "source": "https://api.github.com/repos/rustsec/audit-check/git/ref/tags/v2.0.0"
+    },
+    {
+      "repository": "tauri-apps/tauri-action",
+      "ref": "tags/v0",
+      "sha": "84b9d35b5fc46c1e45415bdb6144030364f7ebc5",
+      "source": "https://api.github.com/repos/tauri-apps/tauri-action/git/ref/tags/v0"
+    }
+  ]
+}

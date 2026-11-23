@@ -1,0 +1,100 @@
+{
+  "recorded_utc": "2026-11-10T15:42:11.529646+00:00",
+  "source_manifest": "source-release-consistency.json",
+  "source_sha256": "6fc79f52ddb2f37636b1ca592bc36457f49a57f734a1251c5c6d52c1540ea8fd",
+  "changes": "R-044: immutable release source resolution, source record and remote tag checks",
+  "checks": [
+    {
+      "command": "npm run check",
+      "exit_code": 0,
+      "log": "release-consistency-check.txt",
+      "log_sha256": "8c1b4f34f3fc120fb4e56ad7f487e15cc77cfa340d6f5d0a369344ced8fdf28c"
+    },
+    {
+      "command": "npm test",
+      "exit_code": 0,
+      "log": "release-consistency-tests.txt",
+      "log_sha256": "78e6924c48f88efbf998ec0da1e3fa1cef42983b903307bed54fe4acfed4249f"
+    },
+    {
+      "command": "cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings",
+      "exit_code": 0,
+      "log": "release-consistency-clippy.txt",
+      "log_sha256": "12fa10d8db88956dc32f6daa90b00dac4ae6d3ca815f1c5d3f130b522c118c91"
+    },
+    {
+      "command": "npm run build -- --ci --bundles app -- --locked",
+      "exit_code": 0,
+      "log": "release-consistency-build.txt",
+      "log_sha256": "558b1e499f9b6387f30bdaa4ad988725d4e2426134ef528f907bda5e208e3112"
+    },
+    {
+      "command": "git diff --check",
+      "exit_code": 0,
+      "log": "release-consistency-diff.txt",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": "node --test scripts/check-tooling.test.mjs scripts/release-source.test.mjs scripts/check-release-assets.test.mjs",
+      "exit_code": 0,
+      "log": "release-consistency-regressions-final.txt",
+      "log_sha256": "f9d2a2e5341f2e536f9a120c015869ccc3a8a186fa87e763bd74d044b843d4c1"
+    }
+  ],
+  "test_counts": {
+    "node_passed": 46,
+    "rust_passed": 132,
+    "rust_ignored_fixtures": 2
+  },
+  "workflow_validation": "YAML parsed, Bash syntax checked, five downstream jobs verified to depend on and use resolver output; enforced by Node workflow policy test.",
+  "app": {
+    "path": "src-tauri/target/release/bundle/macos/Prompt Library Desktop.app",
+    "architecture": "arm64",
+    "version": "1.0.0",
+    "identifier": "com.promptlibrary.desktop",
+    "strict_ad_hoc_resource_verification": "passed",
+    "bundled_license_notice": "matches source",
+    "files": [
+      {
+        "path": "Contents/Info.plist",
+        "sha256": "8b289c6859c15f7d352307f071d967e728480de4ece8f13e91396093f425cdbc"
+      },
+      {
+        "path": "Contents/MacOS/prompt-library",
+        "sha256": "d90bb8e22db37363e65bab2462f8b7985ca99e5571bcf3dde86b6e9bcf492970"
+      },
+      {
+        "path": "Contents/Resources/Prompt Library Desktop.icns",
+        "sha256": "9ddd54514e2d54bdb3ca4dca6810688443bd0221d708f97b1a8458097c80c656"
+      },
+      {
+        "path": "Contents/Resources/licenses/LICENSE.txt",
+        "sha256": "2eb83a6944817118ec5ec3381672e33b467904a606090dc370dae9a2229bbced"
+      },
+      {
+        "path": "Contents/Resources/licenses/NOTICE.txt",
+        "sha256": "e528faf2a317181c437d9a7585b01594d05437e18b986e389c51ac5e4a4438a5"
+      },
+      {
+        "path": "Contents/_CodeSignature/CodeResources",
+        "sha256": "c975ed1739deb85a9a181fc721d29ca9c81543019bc4cbca0f3eb1fd79488dd9"
+      }
+    ]
+  },
+  "review_iteration": "Initial new test found repository dot-segment validation accepted ../wrong; corrected before full validation. Final failure-path tests pass.",
+  "limitations": [
+    "Temporary Git fixtures and mocked GitHub API; remote CI and authenticated API integration not executed.",
+    "No native app launch or clean-machine installer trial; no new DMG produced.",
+    "Remote checks detect movement at check time, not an atomic tag lock; an already-created failed draft requires owner review.",
+    "Native Windows/Intel/minimum-macOS, signing/notarization, full notice/SBOM review and UAT remain pending."
+  ],
+  "references": [
+    "https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows",
+    "https://docs.github.com/en/rest/git/refs",
+    "https://docs.github.com/en/rest/git/tags"
+  ],
+  "production_readiness_score": 6.6,
+  "release_created": false,
+  "native_app_launched": false,
+  "release_approved": false
+}

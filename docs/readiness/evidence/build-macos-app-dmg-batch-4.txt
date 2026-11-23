@@ -1,0 +1,23 @@
+
+> prompt-library-desktop@1.0.0 build
+> cargo tauri build --ci --bundles app,dmg -- --locked
+
+        Info Looking up installed tauri packages to check mismatched versions...
+   Compiling prompt-library v1.0.0 (<repo>/src-tauri)
+    Finished `release` profile [optimized] target(s) in 48.11s
+       Built application at: <repo>/src-tauri/target/release/prompt-library
+    Bundling Prompt Library Desktop.app (<repo>/src-tauri/target/release/bundle/macos/Prompt Library Desktop.app)
+     Signing with identity "-"
+Signing with identity "-"
+Signing <repo>/src-tauri/target/release/bundle/macos/Prompt Library Desktop.app/Contents/MacOS/prompt-library
+<repo>/src-tauri/target/release/bundle/macos/Prompt Library Desktop.app/Contents/MacOS/prompt-library: replacing existing signature
+Signing with identity "-"
+Signing <repo>/src-tauri/target/release/bundle/macos/Prompt Library Desktop.app
+<repo>/src-tauri/target/release/bundle/macos/Prompt Library Desktop.app: replacing existing signature
+        Warn skipping app notarization, no APPLE_ID & APPLE_PASSWORD & APPLE_TEAM_ID or APPLE_API_KEY & APPLE_API_ISSUER & APPLE_API_KEY_PATH environment variables found
+    Bundling Prompt Library Desktop_1.0.0_aarch64.dmg (<repo>/src-tauri/target/release/bundle/dmg/Prompt Library Desktop_1.0.0_aarch64.dmg)
+     Running bundle_dmg.sh
+    Finished 2 bundles at:
+        <repo>/src-tauri/target/release/bundle/macos/Prompt Library Desktop.app
+        <repo>/src-tauri/target/release/bundle/dmg/Prompt Library Desktop_1.0.0_aarch64.dmg
+

@@ -1,0 +1,12 @@
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> prompt-library-desktop@1.0.0 build
+> cargo tauri build
+
+        Info Looking up installed tauri packages to check mismatched versions...
+    Finished `release` profile [optimized] target(s) in 1.58s
+       Built application at: <repo>/src-tauri/target/release/prompt-library
+    Bundling Prompt Library Desktop.app (<repo>/src-tauri/target/release/bundle/macos/Prompt Library Desktop.app)
+    Bundling Prompt Library Desktop_1.0.0_aarch64.dmg (<repo>/src-tauri/target/release/bundle/dmg/Prompt Library Desktop_1.0.0_aarch64.dmg)
+     Running bundle_dmg.sh
+       Error failed to bundle project: error running bundle_dmg.sh: `failed to run <repo>/src-tauri/target/release/bundle/dmg/bundle_dmg.sh`

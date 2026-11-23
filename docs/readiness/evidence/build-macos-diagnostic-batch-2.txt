@@ -1,0 +1,17 @@
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> prompt-library-desktop@1.0.0 build
+> cargo tauri build --verbose
+
+       Debug [tauri_cli::helpers::app_paths] Found Tauri project inside <repo>/src-tauri on early lookup
+        Info [tauri_cli::build] Looking up installed tauri packages to check mismatched versions...
+     Running [tauri_cli] Command `cargo build --bins --features tauri/custom-protocol --release`
+    Finished `release` profile [optimized] target(s) in 9.29s
+       Built [tauri_cli::build] application at: <repo>/src-tauri/target/release/prompt-library
+    Bundling [tauri_bundler::bundle::macos::app] Prompt Library Desktop.app (<repo>/src-tauri/target/release/bundle/macos/Prompt Library Desktop.app)
+    Bundling [tauri_bundler::bundle::macos::dmg] Prompt Library Desktop_1.0.0_aarch64.dmg (<repo>/src-tauri/target/release/bundle/dmg/Prompt Library Desktop_1.0.0_aarch64.dmg)
+     Running [tauri_bundler::bundle::macos::dmg] bundle_dmg.sh
+     Running [tauri_bundler::utils] Command `<repo>/src-tauri/target/release/bundle/dmg/bundle_dmg.sh  --volname Prompt Library Desktop --icon Prompt Library Desktop.app 180 170 --app-drop-link 480 170 --window-size 660 400 --hide-extension Prompt Library Desktop.app --volicon <repo>/src-tauri/target/release/bundle/dmg/Prompt Library Desktop.icns Prompt Library Desktop_1.0.0_aarch64.dmg Prompt Library Desktop.app`
+Creating disk image...
+hdiutil: create failed - Device not configured
+       Error [tauri_cli] failed to bundle project: error running bundle_dmg.sh: `failed to run <repo>/src-tauri/target/release/bundle/dmg/bundle_dmg.sh`

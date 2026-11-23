@@ -2,6 +2,9 @@ name: CI
 
 on:
   pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 7 * * *'
   push:
     branches:
       - main
@@ -13,31 +16,47 @@ jobs:
   audit:
     name: Rust dependency audit
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      checks: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: rustsec/audit-check@v2.0.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          working-directory: src-tauri
+          node-version-file: '.node-version'
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: 1.96.0
+      - name: Install pinned advisory scanner
+        run: cargo install cargo-audit --locked --version 0.22.2 --no-default-features
+      - name: Fetch locked platform metadata and a fresh advisory snapshot
+        run: |
+          cargo fetch --locked --manifest-path src-tauri/Cargo.toml
+          git clone --depth 1 --single-branch https://github.com/RustSec/advisory-db.git "$RUNNER_TEMP/rustsec-db"
+      - name: Audit vulnerabilities and scoped warning conditions
+        run: node scripts/check-dependency-policy.mjs --database "$RUNNER_TEMP/rustsec-db" > dependency-security-review.json
+      - name: Retain the exact lock hash, database commit and target review
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dependency-security-review
+          path: dependency-security-review.json
+          retention-days: 14
 
   quality:
+    if: github.event_name != 'schedule'
     name: Formatting and frontend syntax
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 20
+          node-version-file: '.node-version'
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
+          toolchain: 1.96.0
           components: rustfmt
 
       # npm run check already covers rustfmt along with the version, CSS
@@ -47,23 +66,24 @@ jobs:
         run: npm run check
 
   layout:
+    if: github.event_name != 'schedule'
     name: Window layout
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 20
+          node-version-file: '.node-version'
 
       # Installed for this job only. Keeping Playwright out of package.json is
       # what lets the app itself build and run with no npm dependencies.
       - name: Install Playwright
         run: |
-          npm install --no-save playwright
-          npx playwright install --with-deps chromium
+          npm ci --prefix tools/browser --ignore-scripts
+          node tools/browser/node_modules/playwright/cli.js install --with-deps chromium
 
       # Renders the real window chrome and asserts it fits its own column from
       # the 800px minimum up. The header once overflowed by 35px at the default
@@ -72,6 +92,7 @@ jobs:
         run: npm run check:layout
 
   test:
+    if: github.event_name != 'schedule'
     name: Tests · ${{ matrix.platform }}
     strategy:
       fail-fast: false
@@ -84,22 +105,23 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
+          toolchain: 1.96.0
           components: clippy
 
       # npm test runs the renderer's node tests as well as cargo test. Without
       # Node here the job silently covered only half of them.
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 20
+          node-version-file: '.node-version'
 
       - name: Cargo cache
-        uses: swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: src-tauri -> target
 

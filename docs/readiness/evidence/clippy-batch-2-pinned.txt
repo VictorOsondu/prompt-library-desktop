@@ -1,0 +1,2 @@
+   Compiling prompt-library v1.0.0 (<repo>/src-tauri)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 30.77s

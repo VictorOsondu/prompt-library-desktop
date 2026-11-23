@@ -1,0 +1,35 @@
+fxhash v0.2.1
+└── selectors v0.24.0
+    └── kuchikiki v0.8.8-speedreader
+        └── tauri-utils v2.8.3
+            ├── tauri-build v2.5.6
+            │   [build-dependencies]
+            │   ├── prompt-library v1.0.0 (<repo>/src-tauri)
+            │   └── tauri v2.10.3
+            │       ├── prompt-library v1.0.0 (<repo>/src-tauri)
+            │       ├── tauri-plugin-autostart v2.5.1
+            │       │   └── prompt-library v1.0.0 (<repo>/src-tauri)
+            │       ├── tauri-plugin-clipboard-manager v2.3.2
+            │       │   └── prompt-library v1.0.0 (<repo>/src-tauri)
+            │       ├── tauri-plugin-dialog v2.6.0
+            │       │   └── prompt-library v1.0.0 (<repo>/src-tauri)
+            │       ├── tauri-plugin-fs v2.4.5
+            │       │   └── tauri-plugin-dialog v2.6.0 (*)
+            │       ├── tauri-plugin-global-shortcut v2.3.1
+            │       │   └── prompt-library v1.0.0 (<repo>/src-tauri)
+            │       └── tauri-plugin-single-instance v2.4.3
+            │           └── prompt-library v1.0.0 (<repo>/src-tauri)
+            ├── tauri-codegen v2.5.5
+            │   └── tauri-macros v2.5.5 (proc-macro)
+            │       └── tauri v2.10.3 (*)
+            ├── tauri-macros v2.5.5 (proc-macro) (*)
+            └── tauri-plugin v2.5.4
+                [build-dependencies]
+                ├── tauri-plugin-autostart v2.5.1 (*)
+                ├── tauri-plugin-clipboard-manager v2.3.2 (*)
+                ├── tauri-plugin-dialog v2.6.0 (*)
+                ├── tauri-plugin-fs v2.4.5 (*)
+                └── tauri-plugin-global-shortcut v2.3.1 (*)
+            [build-dependencies]
+            ├── tauri v2.10.3 (*)
+            └── tauri-plugin-fs v2.4.5 (*)

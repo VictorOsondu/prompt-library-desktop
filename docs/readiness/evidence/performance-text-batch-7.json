@@ -1,0 +1,192 @@
+{
+  "architecture": "aarch64",
+  "cases": [
+    {
+      "database_write": {
+        "median_ms": 30.326041,
+        "p95_ms": 38.325125,
+        "sample_count": 5,
+        "samples_ms": [
+          38.325125,
+          30.326041,
+          30.661916,
+          27.0785,
+          29.102125
+        ]
+      },
+      "folders": 20,
+      "initial_save_ms": 33.889333,
+      "library_json_bytes": 5190752,
+      "name": "typical_text",
+      "prompts": 1000,
+      "retained_fixture_bytes": 5570971,
+      "save_including_snapshot": {
+        "median_ms": 40.418375,
+        "p95_ms": 45.834582999999995,
+        "sample_count": 5,
+        "samples_ms": [
+          45.834582999999995,
+          44.896458,
+          39.968833000000004,
+          40.418375,
+          37.528042
+        ]
+      },
+      "warm_load_and_equality_check": {
+        "median_ms": 8.340291,
+        "p95_ms": 12.22,
+        "sample_count": 5,
+        "samples_ms": [
+          8.340291,
+          12.22,
+          8.060292,
+          7.985499999999999,
+          8.473542
+        ]
+      }
+    },
+    {
+      "database_write": {
+        "median_ms": 215.842708,
+        "p95_ms": 223.269792,
+        "sample_count": 5,
+        "samples_ms": [
+          223.269792,
+          216.02033300000002,
+          213.29275,
+          204.267292,
+          215.842708
+        ]
+      },
+      "folders": 20,
+      "initial_save_ms": 134.372125,
+      "library_json_bytes": 7709252,
+      "name": "maximum_prompts",
+      "prompts": 20000,
+      "retained_fixture_bytes": 10070963,
+      "save_including_snapshot": {
+        "median_ms": 245.477,
+        "p95_ms": 251.746959,
+        "sample_count": 5,
+        "samples_ms": [
+          251.746959,
+          244.738,
+          246.863292,
+          244.283,
+          245.477
+        ]
+      },
+      "warm_load_and_equality_check": {
+        "median_ms": 56.238416,
+        "p95_ms": 57.424041,
+        "sample_count": 5,
+        "samples_ms": [
+          57.188625,
+          56.238416,
+          55.795084,
+          56.063500000000005,
+          57.424041
+        ]
+      }
+    },
+    {
+      "database_write": {
+        "median_ms": 19.870208,
+        "p95_ms": 22.468667,
+        "sample_count": 5,
+        "samples_ms": [
+          20.784792,
+          19.870208,
+          22.468667,
+          19.634208,
+          19.758667
+        ]
+      },
+      "folders": 2000,
+      "initial_save_ms": 19.424209,
+      "library_json_bytes": 894832,
+      "name": "maximum_folders",
+      "prompts": 2000,
+      "retained_fixture_bytes": 1264483,
+      "save_including_snapshot": {
+        "median_ms": 29.273833999999997,
+        "p95_ms": 31.285042,
+        "sample_count": 5,
+        "samples_ms": [
+          30.461959,
+          28.418959,
+          31.285042,
+          26.657875,
+          29.273833999999997
+        ]
+      },
+      "warm_load_and_equality_check": {
+        "median_ms": 6.625542,
+        "p95_ms": 6.778542,
+        "sample_count": 5,
+        "samples_ms": [
+          6.778542,
+          6.548834,
+          6.740666,
+          6.618792,
+          6.625542
+        ]
+      }
+    },
+    {
+      "folders": 2000,
+      "name": "foreign_key_access_path",
+      "prompts": 20000,
+      "results": [
+        {
+          "cascade_delete_rollback": {
+            "median_ms": 3168.61275,
+            "p95_ms": 3279.163833,
+            "sample_count": 5,
+            "samples_ms": [
+              3180.250125,
+              3168.61275,
+              3139.31375,
+              3139.4033750000003,
+              3279.163833
+            ]
+          },
+          "indexed": false,
+          "query_plan": [
+            "SCAN prompts"
+          ]
+        },
+        {
+          "cascade_delete_rollback": {
+            "median_ms": 90.9015,
+            "p95_ms": 93.577,
+            "sample_count": 5,
+            "samples_ms": [
+              90.458666,
+              90.77537500000001,
+              90.9015,
+              93.577,
+              93.369625
+            ]
+          },
+          "indexed": true,
+          "query_plan": [
+            "SEARCH prompts USING INDEX perf_prompts_folder_id (folder_id=?)"
+          ]
+        }
+      ]
+    }
+  ],
+  "image_mode_mb": 0,
+  "limitations": "Warm filesystem cache; storage calls only. No native startup/IPC, renderer, memory, or clean-machine claim. Small samples are preliminary measurements.",
+  "profile": "release",
+  "schema_version": 1,
+  "source_sha256": "64ca548b699f636fc3835fa4f8d1df095db6b4bc2b08d3e7c6ca3737b3077276",
+  "environment": {
+    "node": "v24.22.2",
+    "platform": "darwin",
+    "architecture": "arm64",
+    "cpu": "Apple M1",
+    "memory_bytes": 8589934592
+  }
+}

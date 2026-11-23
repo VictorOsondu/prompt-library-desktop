@@ -1,0 +1,140 @@
+rand v0.7.3
+├── rand feature "alloc"
+│   └── rand feature "std"
+│       └── rand feature "default"
+│           └── phf_generator v0.8.0
+│               └── phf_generator feature "default"
+│                   └── phf_codegen v0.8.0
+│                       └── phf_codegen feature "default"
+│                           [build-dependencies]
+│                           └── selectors v0.24.0
+│                               └── selectors feature "default"
+│                                   └── kuchikiki v0.8.8-speedreader
+│                                       └── kuchikiki feature "default"
+│                                           └── tauri-utils v2.8.3
+│                                               ├── tauri-utils feature "brotli"
+│                                               │   └── tauri-utils feature "compression"
+│                                               │       ├── tauri feature "compression"
+│                                               │       │   └── tauri feature "default"
+│                                               │       │       └── prompt-library v1.0.0 (<repo>/src-tauri)
+│                                               │       │           └── prompt-library feature "default" (command-line)
+│                                               │       └── tauri-codegen feature "compression"
+│                                               │           └── tauri-macros feature "compression"
+│                                               │               └── tauri feature "compression" (*)
+│                                               ├── tauri-utils feature "build"
+│                                               │   ├── tauri-build v2.5.6
+│                                               │   │   [build-dependencies]
+│                                               │   │   └── tauri v2.10.3
+│                                               │   │       ├── tauri-plugin-autostart v2.5.1
+│                                               │   │       │   └── tauri-plugin-autostart feature "default"
+│                                               │   │       │       └── prompt-library v1.0.0 (<repo>/src-tauri) (*)
+│                                               │   │       ├── tauri-plugin-clipboard-manager v2.3.2
+│                                               │   │       │   └── tauri-plugin-clipboard-manager feature "default"
+│                                               │   │       │       └── prompt-library v1.0.0 (<repo>/src-tauri) (*)
+│                                               │   │       ├── tauri-plugin-dialog v2.6.0
+│                                               │   │       │   ├── tauri-plugin-dialog feature "default"
+│                                               │   │       │   │   └── prompt-library v1.0.0 (<repo>/src-tauri) (*)
+│                                               │   │       │   └── tauri-plugin-dialog feature "gtk3"
+│                                               │   │       │       └── tauri-plugin-dialog feature "default" (*)
+│                                               │   │       ├── tauri-plugin-fs v2.4.5
+│                                               │   │       │   └── tauri-plugin-fs feature "default"
+│                                               │   │       │       └── tauri-plugin-dialog v2.6.0 (*)
+│                                               │   │       ├── tauri-plugin-global-shortcut v2.3.1
+│                                               │   │       │   └── tauri-plugin-global-shortcut feature "default"
+│                                               │   │       │       └── prompt-library v1.0.0 (<repo>/src-tauri) (*)
+│                                               │   │       └── tauri-plugin-single-instance v2.4.3
+│                                               │   │           └── tauri-plugin-single-instance feature "default"
+│                                               │   │               └── prompt-library v1.0.0 (<repo>/src-tauri) (*)
+│                                               │   │       ├── tauri feature "common-controls-v6"
+│                                               │   │       │   └── tauri feature "default" (*)
+│                                               │   │       ├── tauri feature "compression" (*)
+│                                               │   │       ├── tauri feature "default" (*)
+│                                               │   │       ├── tauri feature "dynamic-acl"
+│                                               │   │       │   └── tauri feature "default" (*)
+│                                               │   │       ├── tauri feature "http-range"
+│                                               │   │       │   └── tauri feature "protocol-asset"
+│                                               │   │       │       └── prompt-library v1.0.0 (<repo>/src-tauri) (*)
+│                                               │   │       ├── tauri feature "macos-private-api"
+│                                               │   │       │   └── prompt-library v1.0.0 (<repo>/src-tauri) (*)
+│                                               │   │       ├── tauri feature "protocol-asset" (*)
+│                                               │   │       ├── tauri feature "tauri-runtime-wry"
+│                                               │   │       │   └── tauri feature "wry"
+│                                               │   │       │       └── tauri feature "default" (*)
+│                                               │   │       ├── tauri feature "tray-icon"
+│                                               │   │       │   └── prompt-library v1.0.0 (<repo>/src-tauri) (*)
+│                                               │   │       ├── tauri feature "webkit2gtk"
+│                                               │   │       │   └── tauri feature "wry" (*)
+│                                               │   │       ├── tauri feature "webview2-com"
+│                                               │   │       │   └── tauri feature "wry" (*)
+│                                               │   │       ├── tauri feature "wry" (*)
+│                                               │   │       └── tauri feature "x11"
+│                                               │   │           └── tauri feature "default" (*)
+│                                               │   │   ├── tauri-build feature "config-json"
+│                                               │   │   │   └── tauri-build feature "default"
+│                                               │   │   │       [build-dependencies]
+│                                               │   │   │       └── prompt-library v1.0.0 (<repo>/src-tauri) (*)
+│                                               │   │   └── tauri-build feature "default" (*)
+│                                               │   ├── tauri-codegen v2.5.5
+│                                               │   │   └── tauri-macros v2.5.5 (proc-macro)
+│                                               │   │       ├── tauri-macros feature "compression" (*)
+│                                               │   │       └── tauri-macros feature "default"
+│                                               │   │           └── tauri v2.10.3 (*)
+│                                               │   │   ├── tauri-codegen feature "brotli"
+│                                               │   │   │   └── tauri-codegen feature "compression" (*)
+│                                               │   │   └── tauri-codegen feature "compression" (*)
+│                                               │   └── tauri-plugin v2.5.4
+│                                               │       ├── tauri-plugin feature "build"
+│                                               │       │   [build-dependencies]
+│                                               │       │   ├── tauri-plugin-autostart v2.5.1 (*)
+│                                               │       │   ├── tauri-plugin-clipboard-manager v2.3.2 (*)
+│                                               │       │   ├── tauri-plugin-dialog v2.6.0 (*)
+│                                               │       │   ├── tauri-plugin-fs v2.4.5 (*)
+│                                               │       │   └── tauri-plugin-global-shortcut v2.3.1 (*)
+│                                               │       └── tauri-plugin feature "default"
+│                                               │           [build-dependencies]
+│                                               │           ├── tauri-plugin-autostart v2.5.1 (*)
+│                                               │           ├── tauri-plugin-clipboard-manager v2.3.2 (*)
+│                                               │           ├── tauri-plugin-dialog v2.6.0 (*)
+│                                               │           ├── tauri-plugin-fs v2.4.5 (*)
+│                                               │           └── tauri-plugin-global-shortcut v2.3.1 (*)
+│                                               │   [build-dependencies]
+│                                               │   ├── tauri v2.10.3 (*)
+│                                               │   └── tauri-plugin-fs v2.4.5 (*)
+│                                               ├── tauri-utils feature "cargo_metadata"
+│                                               │   └── tauri-utils feature "build" (*)
+│                                               ├── tauri-utils feature "compression" (*)
+│                                               ├── tauri-utils feature "default"
+│                                               │   ├── tauri-build v2.5.6 (*)
+│                                               │   ├── tauri-codegen v2.5.5 (*)
+│                                               │   └── tauri-macros v2.5.5 (proc-macro) (*)
+│                                               │   [build-dependencies]
+│                                               │   ├── tauri v2.10.3 (*)
+│                                               │   └── tauri-plugin-fs v2.4.5 (*)
+│                                               ├── tauri-utils feature "html-manipulation"
+│                                               │   └── tauri-utils feature "build" (*)
+│                                               ├── tauri-utils feature "proc-macro2"
+│                                               │   └── tauri-utils feature "build" (*)
+│                                               ├── tauri-utils feature "quote"
+│                                               │   └── tauri-utils feature "build" (*)
+│                                               ├── tauri-utils feature "resources"
+│                                               │   └── tauri-build v2.5.6 (*)
+│                                               ├── tauri-utils feature "schema"
+│                                               │   └── tauri-utils feature "build" (*)
+│                                               ├── tauri-utils feature "schemars"
+│                                               │   └── tauri-utils feature "schema" (*)
+│                                               ├── tauri-utils feature "swift-rs"
+│                                               │   └── tauri-utils feature "build" (*)
+│                                               └── tauri-utils feature "walkdir"
+│                                                   └── tauri-utils feature "resources" (*)
+├── rand feature "default" (*)
+├── rand feature "getrandom"
+│   └── rand feature "std" (*)
+├── rand feature "getrandom_package"
+│   └── rand feature "getrandom" (*)
+├── rand feature "libc"
+│   └── rand feature "std" (*)
+├── rand feature "rand_pcg"
+│   └── rand feature "small_rng"
+│       └── phf_generator v0.8.0 (*)
+├── rand feature "small_rng" (*)
+└── rand feature "std" (*)

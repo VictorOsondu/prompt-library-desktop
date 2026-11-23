@@ -1,0 +1,13 @@
+   Compiling tauri v2.10.3
+   Compiling libsqlite3-sys v0.39.1
+   Compiling rusqlite v0.41.1
+   Compiling tauri-plugin-fs v2.4.5
+   Compiling tauri-plugin-autostart v2.5.1
+   Compiling tauri-plugin-clipboard-manager v2.3.2
+   Compiling tauri-plugin-single-instance v2.4.3
+   Compiling tauri-plugin-global-shortcut v2.3.1
+   Compiling tauri-plugin-dialog v2.6.0
+   Compiling prompt-library v1.0.0 (<repo>/src-tauri)
+    Finished `release` profile [optimized] target(s) in 56.52s
+  Executable unittests src/lib.rs (src-tauri/target/release/deps/prompt_library_lib-d00d5f2ccc54398f)
+  Executable unittests src/main.rs (src-tauri/target/release/deps/prompt_library-8e9f35360d60551a)

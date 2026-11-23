@@ -1,0 +1,13 @@
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> prompt-library-desktop@1.0.0 check
+> node scripts/check-version.mjs && node scripts/check-tooling.mjs && node --check scripts/check-layout.mjs && npm run check:css && cargo fmt --check --manifest-path src-tauri/Cargo.toml && node --check renderer/escape.js && node --check renderer/templates.js && node --check renderer/onboarding.js && node --check renderer/operations.js && node --check renderer/app.js && node --check renderer/quicksave.js
+
+Version 1.0.0 consistent across all three manifests.
+CI actions, build tools, runtimes and browser lockfile match reviewed pins.
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> prompt-library-desktop@1.0.0 check:css
+> node scripts/check-css-conflicts.mjs
+
+No new layout conflicts in renderer/styles.css (57 known).

@@ -1,0 +1,69 @@
+{
+  "architecture": "aarch64",
+  "cases": [
+    {
+      "export_ms": 869.275583,
+      "folders": 20,
+      "image_bytes": 483214608,
+      "image_count": 24,
+      "initial_save_ms": 1080.855417,
+      "name": "typical_with_images",
+      "preview_ms": 1433.7222080000001,
+      "prompts": 1000,
+      "retained_fixture_bytes": 2904849554,
+      "save_including_snapshot": {
+        "median_ms": 672.068959,
+        "p95_ms": 731.5772919999999,
+        "sample_count": 3,
+        "samples_ms": [
+          670.6200409999999,
+          672.068959,
+          731.5772919999999
+        ]
+      },
+      "single_image_preview_generation": {
+        "median_ms": 45.245208000000005,
+        "p95_ms": 48.394583,
+        "sample_count": 24,
+        "samples_ms": [
+          42.265834000000005,
+          45.626625,
+          42.82325,
+          44.209958,
+          46.14675,
+          42.595958,
+          43.723667,
+          44.27925,
+          43.981625,
+          44.06425,
+          45.164417,
+          46.824290999999995,
+          43.7585,
+          45.245208000000005,
+          43.977125,
+          45.880625,
+          47.599000000000004,
+          48.289917,
+          46.574541999999994,
+          44.918666,
+          48.394583,
+          48.805833,
+          46.206666,
+          46.426875
+        ]
+      }
+    }
+  ],
+  "image_mode_mb": 450,
+  "limitations": "Warm filesystem cache; storage calls only. No native startup/IPC, renderer, memory, or clean-machine claim. Small samples are preliminary measurements.",
+  "profile": "release",
+  "schema_version": 1,
+  "source_sha256": "64ca548b699f636fc3835fa4f8d1df095db6b4bc2b08d3e7c6ca3737b3077276",
+  "environment": {
+    "node": "v24.22.2",
+    "platform": "darwin",
+    "architecture": "arm64",
+    "cpu": "Apple M1",
+    "memory_bytes": 8589934592
+  }
+}

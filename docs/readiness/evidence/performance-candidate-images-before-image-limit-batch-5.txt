@@ -1,0 +1,6 @@
+   Compiling sha2-asm v0.6.4
+   Compiling sha2 v0.10.9
+   Compiling prompt-library v1.0.0 (<repo>/src-tauri)
+    Finished `release` profile [optimized] target(s) in 1m 04s
+     Running unittests src/lib.rs (src-tauri/target/release/deps/prompt_library_lib-eca4a2269483331e)
+     Running unittests src/main.rs (src-tauri/target/release/deps/prompt_library-7559ad05dad04643)
