@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
 const TARGETS = ['aarch64-apple-darwin', 'x86_64-apple-darwin', 'x86_64-pc-windows-msvc'];
-const FLOORS = { 'libsqlite3-sys': '0.39.0', zip: '9.0.0', 'quick-xml': '0.41.0', anyhow: '1.0.103' };
+const FLOORS = { 'libsqlite3-sys': '0.39.0', zip: '9.0.5', 'quick-xml': '0.41.0', anyhow: '1.0.103' };
 function atLeast(version, minimum) {
     if (!/^\d+\.\d+\.\d+$/.test(version)) return false;
     const left = version.split('.').map(Number), right = minimum.split('.').map(Number);

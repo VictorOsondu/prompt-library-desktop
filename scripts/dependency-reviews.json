@@ -106,6 +106,14 @@
       "version": "0.7.3",
       "condition": "rand_without_log",
       "reason": "The log feature required by the advisory is disabled on every supported target."
+    },
+    {
+      "id": "RUSTSEC-2026-0543",
+      "kind": "unmaintained",
+      "package": "chrono",
+      "version": "0.4.44",
+      "condition": "maintenance",
+      "reason": "Optional dependency of serde_with in the framework chain; this is an unmaintained warning, not a reported vulnerability, and no patched version exists. cargo tree shows it is not compiled for the supported macOS/Windows targets. Track upstream replacement; do not infer memory-safety assurance."
     }
   ]
 }

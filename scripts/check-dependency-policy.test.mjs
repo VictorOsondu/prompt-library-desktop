@@ -53,7 +53,7 @@ test('maintenance reviews expire and cannot silently span invalid or extended da
 test('security floors, patched Tokio branches and known yanked versions are enforced', () => {
     const cases = [
         ['libsqlite3-sys', '0.38.2', false], ['libsqlite3-sys', '0.39.1', true],
-        ['zip', '8.6.0', false], ['zip', '9.0.0', true],
+        ['zip', '8.6.0', false], ['zip', '9.0.4', false], ['zip', '9.0.5', true],
         ['quick-xml', '0.39.2', false], ['quick-xml', '0.41.0', true],
         ['anyhow', '1.0.102', false], ['anyhow', '1.0.104', true],
         ['tokio', '1.50.0', false], ['tokio', '1.51.6', true], ['tokio', '1.52.4', false], ['tokio', '1.54.1', true],
