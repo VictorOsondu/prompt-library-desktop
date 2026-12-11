@@ -44,7 +44,7 @@ jobs:
         id: source
         run: node scripts/release-source.mjs resolve
       - name: Retain release source identity
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-metadata-source
           path: release-source.json
@@ -81,7 +81,7 @@ jobs:
         run: node scripts/check-dependency-policy.mjs --database "$RUNNER_TEMP/rustsec-db" > dependency-security-review.json
       - name: Retain the exact release dependency review
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-metadata-dependency-review
           path: dependency-security-review.json
@@ -91,7 +91,7 @@ jobs:
       - name: Generate dependency inventory
         run: cargo cyclonedx --manifest-path src-tauri/Cargo.toml --format json --target all --override-filename prompt-library-sbom
       - name: Upload SBOM for release assembly
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-metadata-sbom
           path: src-tauri/prompt-library-sbom.json
@@ -310,35 +310,35 @@ jobs:
             if (Test-Path $dir) { throw "The portable app wrote to the user profile: $dir" }
           }
       - name: Upload checksum for release assembly
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-metadata-${{ matrix.platform }}
           path: SHA256SUMS-${{ matrix.platform }}.txt
           if-no-files-found: error
       - name: Upload macOS installer for release assembly
         if: matrix.platform == 'macos'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-installer-macos
           path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
           if-no-files-found: error
       - name: Upload Windows installer for release assembly
         if: matrix.platform == 'windows'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-installer-windows
           path: src-tauri/target/release/bundle/nsis/*-setup.exe
           if-no-files-found: error
       - name: Upload portable checksum for release assembly
         if: matrix.platform == 'windows'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-metadata-windows-portable
           path: SHA256SUMS-windows-portable.txt
           if-no-files-found: error
       - name: Upload Windows portable zip for release assembly
         if: matrix.platform == 'windows'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-installer-windows-portable
           path: src-tauri/target/release/bundle/portable/*-portable.zip
