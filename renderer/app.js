@@ -1565,6 +1565,14 @@ promptOptionsToggle.addEventListener('click', () => {
     if (expanded === false) promptTags.focus();
 });
 promptTags.addEventListener('input', updatePromptOptionsSummary);
+promptTags.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.isComposing) return;
+    e.preventDefault();
+    // Enter accepts the typed tag: tidy separators and leave room for the next one.
+    const tags = promptTags.value.split(',').map(tag => tag.trim()).filter(Boolean);
+    promptTags.value = tags.length ? `${tags.join(', ')}, ` : '';
+    updatePromptOptionsSummary();
+});
 promptName.addEventListener('input', clearPromptFormError);
 promptText.addEventListener('input', clearPromptFormError);
 $('#addFolderBtn').addEventListener('click', () => openFolderModal());
