@@ -236,7 +236,7 @@ jobs:
           test "$identifier" = 'com.promptlibrary.desktop'
           version=$(plutil -extract CFBundleShortVersionString raw -o - "$RUNNER_TEMP/Prompt Library Desktop.app/Contents/Info.plist")
           test "$version" = "$(node -p 'require("./package.json").version')"
-          lipo -verify_arch arm64 x86_64 "$RUNNER_TEMP/Prompt Library Desktop.app/Contents/MacOS/prompt-library"
+          lipo "$RUNNER_TEMP/Prompt Library Desktop.app/Contents/MacOS/prompt-library" -verify_arch arm64 x86_64
           cmp LICENSE "$RUNNER_TEMP/Prompt Library Desktop.app/Contents/Resources/licenses/LICENSE.txt"
           cmp NOTICE "$RUNNER_TEMP/Prompt Library Desktop.app/Contents/Resources/licenses/NOTICE.txt"
           # Ad hoc sealing proves bundle integrity; publisher trust/notarization
