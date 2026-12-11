@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "reviewed_on": "2026-11-10",
-  "expires_on": "2026-12-10",
+  "reviewed_on": "2026-12-11",
+  "expires_on": "2027-01-10",
   "reviews": [
     {
       "id": "RUSTSEC-2025-0057",
