@@ -54,6 +54,15 @@ and JavaScript frontend.
   hard startup error; the app must never fall back to the per-user directory,
   because that would open a second, empty library. The static asset scope is
   unchanged; the portable `images` folder is allowed at runtime.
+- Quick copy window (label `quickcopy`, `renderer/quickcopy.*`): opened by a
+  tray left-click (anchored to the icon via `src-tauri/src/quickcopy.rs`) or a
+  second global shortcut; right-click shows the tray menu, Windows double-click
+  opens the main window. It hides on blur instead of closing. Its shortcut is
+  the `quickcopy_shortcut` settings row; `""` means off. Defaults differ by
+  platform (`Command+Shift+Space` on macOS, `Control+Alt+Space` elsewhere)
+  because `Cmd+Option+Space` is Finder search and `Ctrl+Shift+Space` selects
+  all in Excel. The two shortcuts may never share keys; after a restore quick
+  copy is released first so swapped preferences resolve, and quick save wins.
 - Legacy source: `data.json`. It is migrated once when no SQLite database exists
   and is deliberately left in place.
 - Attachments: `images/`, stored under SHA-256 content-derived filenames.
@@ -316,6 +325,9 @@ installer, screen-reader, signing or clean-machine acceptance evidence.
 - Portable restore replaces the library. Import preview plus merge/duplicate/
   replace modes remains a high-value safety and usability improvement.
 - `lib.rs`, `app.js`, and especially `styles.css` need further modularization.
+- App commands are not permission-gated per window (no app manifest in
+  `build.rs`), so the quick save and quick copy windows can call any command.
+  Quick copy only calls read, clipboard and window commands by convention.
 - Search lacks AND/OR tag filters and `Cmd/Ctrl+K` command/search access.
 - Destructive actions do not yet offer undo.
 - Accessibility has improved but has not received a complete automated and

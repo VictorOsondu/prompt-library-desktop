@@ -1,9 +1,10 @@
 {
     "identifier": "default",
-    "description": "Capability for the main and quicksave windows",
+    "description": "Capability for the main, quick save and quick copy windows",
     "windows": [
         "main",
-        "quicksave"
+        "quicksave",
+        "quickcopy"
     ],
     "permissions": [
         "core:default",

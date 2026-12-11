@@ -114,6 +114,29 @@
         <div class="settings-group">
           <div class="settings-group-title">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+              stroke-linejoin="round" width="16" height="16" aria-hidden="true">
+              <rect x="9" y="9" width="13" height="13" rx="2" />
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+            </svg>
+            Quick Copy Shortcut
+          </div>
+          <p id="quickcopyStatus" class="operations-status" role="status" aria-live="polite">Checking shortcut availability…</p>
+          <div class="settings-row">
+            <span class="settings-label">Saved Shortcut</span>
+            <kbd class="shortcut-display" id="quickcopyDisplay">Off</kbd>
+          </div>
+          <div class="settings-row">
+            <span class="settings-label">Change Shortcut</span>
+            <div class="shortcut-actions">
+              <button class="btn-secondary" id="quickcopyOffBtn" type="button" hidden>Turn Off</button>
+              <button class="shortcut-record-btn" id="quickcopyRecordBtn" aria-describedby="quickcopyHint">Record New Shortcut</button>
+            </div>
+          </div>
+          <div class="settings-helper" id="quickcopyHint">Opens a small window to search and copy a prompt. You can also click the Prompt Library icon in the menu bar or system tray.</div>
+        </div>
+        <div class="settings-group">
+          <div class="settings-group-title">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
               stroke-linejoin="round" width="16" height="16">
               <path d="M21 16a2 2 0 0 1-2 2H7l-4 4V6a2 2 0 0 1 2-2h6" />
               <path d="M14.5 4.5h5v5" />
@@ -439,8 +462,11 @@
           </button>
 
           <div class="prompt-optional-fields" id="promptOptionalFields" hidden>
-            <label class="form-label" for="promptTags">Tags <span class="label-hint">comma separated</span></label>
-            <input type="text" class="form-input" id="promptTags" placeholder="e.g. writing, research, client work" maxlength="500">
+            <label class="form-label" for="promptTags">Tags <span class="label-hint">press Enter after each one</span></label>
+            <div class="tag-entry">
+              <ul class="tag-chips" id="promptTagChips" aria-label="Tags on this prompt" hidden></ul>
+              <input type="text" class="form-input" id="promptTags" placeholder="Type a tag, then press Enter" maxlength="500">
+            </div>
 
             <label class="form-label">Reference images <span class="label-hint">optional</span></label>
             <div class="image-upload-zone" id="imageUploadZone">
@@ -586,6 +612,7 @@
 
   <script src="escape.js" defer></script>
   <script src="templates.js" defer></script>
+  <script src="tags.js" defer></script>
   <script src="onboarding.js" defer></script>
   <div class="support-overlay" id="supportOverlay" role="dialog" aria-modal="true" aria-labelledby="supportTitle" aria-describedby="supportDisclosure">
     <div class="support-card">

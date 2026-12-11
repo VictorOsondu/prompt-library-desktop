@@ -72,6 +72,7 @@ let visiblePromptKey = '';
 let appSettings = {
     theme: 'dark',
     shortcut: 'CommandOrControl+Shift+S',
+    quickcopy_shortcut: '',
     sidebar_background: '',
     main_background: '',
     glass_mode: 'apple',
@@ -112,6 +113,7 @@ const folderForm = $('#folderForm');
 const promptName = $('#promptName');
 const promptText = $('#promptText');
 const promptTags = $('#promptTags');
+const promptTagChips = $('#promptTagChips');
 const promptFormError = $('#promptFormError');
 const promptOptionsToggle = $('#promptOptionsToggle');
 const promptOptionsSummary = $('#promptOptionsSummary');
@@ -629,6 +631,7 @@ async function hydrateSettings(settings) {
     if (typeof shortcutDisplay !== 'undefined' && shortcutDisplay) {
         shortcutDisplay.textContent = appSettings.shortcut || 'CommandOrControl+Shift+S';
     }
+    renderQuickCopyShortcut();
 
     appSettings = applyGlassSettings(appSettings);
     await applyWorkspaceBackgrounds(appSettings);
@@ -1123,11 +1126,44 @@ function sortPrompts(prompts, mode) {
 
 // ─── Image Preview Management ──────────────────────────────────
 function updatePromptOptionsSummary() {
-    const tagCount = promptTags.value.split(',').map(tag => tag.trim()).filter(Boolean).length;
+    const tagCount = modalTags.length;
     const parts = [];
     if (tagCount) parts.push(`${tagCount} tag${tagCount === 1 ? '' : 's'}`);
     if (modalImages.length) parts.push(`${modalImages.length} image${modalImages.length === 1 ? '' : 's'}`);
     promptOptionsSummary.textContent = parts.length ? parts.join(' · ') : 'Optional';
+}
+
+let modalTags = [];
+
+function renderTagChips() {
+    promptTagChips.replaceChildren(...modalTags.map((tag, index) => {
+        const item = document.createElement('li');
+        item.className = 'tag tag-chip';
+        const label = document.createElement('span');
+        label.textContent = tag;
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'tag-chip-remove';
+        remove.setAttribute('aria-label', `Remove tag ${tag}`);
+        remove.textContent = '×';
+        remove.addEventListener('click', () => {
+            modalTags = modalTags.filter((_, i) => i !== index);
+            renderTagChips();
+            promptTags.focus();
+        });
+        item.append(label, remove);
+        return item;
+    }));
+    promptTagChips.hidden = modalTags.length === 0;
+    updatePromptOptionsSummary();
+}
+
+// Moves whatever is typed into the tag list and clears the box for the next tag.
+function commitTagInput() {
+    if (!promptTags.value.trim()) return;
+    modalTags = window.PromptLibraryTags.addTags(modalTags, promptTags.value);
+    promptTags.value = '';
+    renderTagChips();
 }
 
 function setPromptOptionsExpanded(expanded) {
@@ -1287,18 +1323,20 @@ async function openPromptModal(promptId = null) {
         if (prompt) {
             promptName.value = prompt.name;
             promptText.value = prompt.text;
-            promptTags.value = (prompt.tags || []).join(', ');
+            modalTags = [...(prompt.tags || [])];
             modalImages = (prompt.images || []).map(img => ({ filename: typeof img === 'string' ? img : img.filename }));
         }
     } else {
         promptName.value = '';
         promptText.value = '';
-        promptTags.value = '';
+        modalTags = [];
         modalImages = [];
     }
 
     if (generation !== modalEditorGeneration) return;
-    setPromptOptionsExpanded(promptTags.value.trim().length > 0 || modalImages.length > 0);
+    promptTags.value = '';
+    renderTagChips();
+    setPromptOptionsExpanded(modalTags.length > 0 || modalImages.length > 0);
     renderImagePreviews();
     updateCharCounter();
     modalOverlay.classList.add('active');
@@ -1363,7 +1401,9 @@ async function saveModalContents() {
     if (modalMode === 'prompt') {
         const name = promptName.value.trim();
         const text = promptText.value.trim();
-        const tags = promptTags.value.split(',').map(t => t.trim()).filter(Boolean);
+        // A tag typed without pressing Enter is still saved.
+        commitTagInput();
+        const tags = modalTags;
 
         clearPromptFormError();
         if (!name) {
@@ -1564,14 +1604,19 @@ promptOptionsToggle.addEventListener('click', () => {
     setPromptOptionsExpanded(!expanded);
     if (expanded === false) promptTags.focus();
 });
-promptTags.addEventListener('input', updatePromptOptionsSummary);
+// A comma, typed or pasted, also finishes a tag.
+promptTags.addEventListener('input', () => {
+    if (promptTags.value.includes(',')) commitTagInput();
+});
 promptTags.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter' || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.isComposing) return;
-    e.preventDefault();
-    // Enter accepts the typed tag: tidy separators and leave room for the next one.
-    const tags = promptTags.value.split(',').map(tag => tag.trim()).filter(Boolean);
-    promptTags.value = tags.length ? `${tags.join(', ')}, ` : '';
-    updatePromptOptionsSummary();
+    if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+    if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        commitTagInput();
+    } else if (e.key === 'Backspace' && !promptTags.value && modalTags.length) {
+        modalTags = modalTags.slice(0, -1);
+        renderTagChips();
+    }
 });
 promptName.addEventListener('input', clearPromptFormError);
 promptText.addEventListener('input', clearPromptFormError);
@@ -1716,6 +1761,34 @@ const shortcutRecorder = $('#shortcutRecorder');
 const recorderKeys = $('#recorderKeys');
 let isRecording = false;
 let recordedShortcut = '';
+// Which shortcut the shared recorder is editing: 'quicksave' or 'quickcopy'.
+let recorderTarget = 'quicksave';
+const quickcopyDisplay = $('#quickcopyDisplay');
+const quickcopyOffBtn = $('#quickcopyOffBtn');
+const recorderTargets = {
+    quicksave: {
+        button: () => $('#shortcutRecordBtn'),
+        command: 'set_shortcut',
+        apply: (shortcut) => { shortcutDisplay.textContent = shortcut; appSettings.shortcut = shortcut; },
+    },
+    quickcopy: {
+        button: () => $('#quickcopyRecordBtn'),
+        command: 'set_quickcopy_shortcut',
+        apply: (shortcut) => { appSettings.quickcopy_shortcut = shortcut; renderQuickCopyShortcut(); },
+    },
+};
+
+function renderQuickCopyShortcut() {
+    const shortcut = String(appSettings.quickcopy_shortcut || '').trim();
+    quickcopyDisplay.textContent = shortcut || 'Off';
+    quickcopyOffBtn.hidden = !shortcut;
+}
+
+(function describeQuickCopyLauncher() {
+    const platform = document.documentElement.getAttribute('data-platform');
+    const place = platform === 'macos' ? 'the menu bar' : platform === 'windows' ? 'the system tray' : 'the menu bar or system tray';
+    $('#quickcopyHint').textContent = `Opens a small window to search and copy a prompt. You can also click the Prompt Library icon in ${place}.`;
+})();
 let settingsReturnFocus = null;
 let settingsOperationBusy = false;
 let settingsGeneration = 0;
@@ -1850,12 +1923,36 @@ settingsOverlay.addEventListener('click', async (e) => {
     }
 });
 
-$('#shortcutRecordBtn').addEventListener('click', () => {
+function startRecording(target) {
+    recorderTarget = target;
+    // One recorder serves both shortcuts; show it beneath the row being changed.
+    recorderTargets[target].button().closest('.settings-row').after(shortcutRecorder);
     shortcutRecorder.style.display = 'flex';
     $('#recorderCancel').focus();
     isRecording = true;
     recordedShortcut = '';
     recorderKeys.textContent = 'Waiting...';
+}
+
+$('#shortcutRecordBtn').addEventListener('click', () => startRecording('quicksave'));
+$('#quickcopyRecordBtn').addEventListener('click', () => startRecording('quickcopy'));
+
+quickcopyOffBtn.addEventListener('click', async () => {
+    if (settingsOperationBusy) return;
+    setSettingsOperationBusy(true);
+    let turnedOff = false;
+    try {
+        await invoke('set_quickcopy_shortcut', { shortcut: '' });
+        recorderTargets.quickcopy.apply('');
+        turnedOff = true;
+        showToast('Quick copy shortcut turned off.');
+    } catch (e) {
+        showToast('Could not change shortcut: ' + e);
+    }
+    await refreshRuntimeStatus();
+    setSettingsOperationBusy(false);
+    // The Turn Off button is now hidden, so keep focus on a visible control.
+    if (turnedOff) $('#quickcopyRecordBtn').focus();
 });
 
 $('#recorderCancel').addEventListener('click', () => {
@@ -1865,11 +1962,11 @@ $('#recorderCancel').addEventListener('click', () => {
 $('#recorderSave').addEventListener('click', async () => {
     if (!recordedShortcut || settingsOperationBusy) return;
     const requested = recordedShortcut;
+    const target = recorderTargets[recorderTarget];
     setSettingsOperationBusy(true);
     try {
-        await invoke('set_shortcut', { shortcut: requested });
-        shortcutDisplay.textContent = requested;
-        appSettings.shortcut = requested;
+        await invoke(target.command, { shortcut: requested });
+        target.apply(requested);
         showToast('Shortcut updated!');
     } catch (e) {
         showToast('Could not change shortcut: ' + e);
@@ -2241,7 +2338,7 @@ function stopRecording() {
     isRecording = false;
     shortcutRecorder.style.display = 'none';
     recordedShortcut = '';
-    if (restoreFocus && settingsOverlay.classList.contains('active')) $('#shortcutRecordBtn').focus();
+    if (restoreFocus && settingsOverlay.classList.contains('active')) recorderTargets[recorderTarget].button().focus();
 }
 
 // ─── Motion Enhancements ───────────────────────────────────────
@@ -2387,7 +2484,7 @@ async function toggleThemeWithReveal(triggerEl) {
 
 document.addEventListener('keydown', (e) => {
     if (!isRecording || supportOverlay.classList.contains('active')) return;
-    if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); stopRecording(); $('#shortcutRecordBtn').focus(); return; }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); stopRecording(); recorderTargets[recorderTarget].button().focus(); return; }
     if (e.key === 'Tab') return;
     if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && ['Enter', ' '].includes(e.key) && e.target.closest('.recorder-actions button')) return;
     e.preventDefault();
@@ -2555,6 +2652,9 @@ async function refreshRuntimeStatus() {
                 : shortcut.text;
         $('#shortcutStatus').textContent = shortcut.text;
         $('#shortcutStatus').classList.toggle('has-warning', shortcut.warning);
+        const quickCopy = PromptLibraryOperations.quickCopyShortcutMessage(status, appSettings.quickcopy_shortcut);
+        $('#quickcopyStatus').textContent = quickCopy.text;
+        $('#quickcopyStatus').classList.toggle('has-warning', quickCopy.warning);
         $('#cleanupStatus').textContent = status.attachment_cleanup_warning
             ? 'Some unused images could not be removed. Saved prompts are safe. Retry cleanup after checking free space and folder access.'
             : 'No cleanup failure is recorded. Retry Cleanup checks for unused images without removing images your library uses.';
@@ -2565,6 +2665,7 @@ async function refreshRuntimeStatus() {
         });
     } catch (error) {
         $('#shortcutStatus').textContent = 'App status could not be checked. Reopen Settings to retry.';
+        $('#quickcopyStatus').textContent = 'App status could not be checked. Reopen Settings to retry.';
         $('#cleanupStatus').textContent = 'Cleanup status could not be checked. Reopen Settings to retry.';
         console.error('Could not refresh app status:', error);
     }

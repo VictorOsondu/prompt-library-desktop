@@ -8,6 +8,7 @@ mod fault_injection;
 mod image_previews;
 mod operations;
 mod portable;
+mod quickcopy;
 mod starter;
 mod storage;
 mod support;
@@ -65,6 +66,9 @@ pub struct AppData {
     pub theme: String,
     #[serde(default = "default_shortcut")]
     pub shortcut: String,
+    /// Empty means the user turned the quick copy shortcut off.
+    #[serde(default = "default_quickcopy_shortcut")]
+    pub quickcopy_shortcut: String,
     #[serde(default)]
     pub sidebar_background: String,
     #[serde(default)]
@@ -87,6 +91,16 @@ pub struct AppData {
 
 fn default_shortcut() -> String {
     "CommandOrControl+Shift+S".into()
+}
+
+// Cmd+Option+Space opens Finder search on macOS, and Ctrl+Shift+Space selects
+// the whole sheet in Excel, so each platform gets a combination nothing uses.
+fn default_quickcopy_shortcut() -> String {
+    if cfg!(target_os = "macos") {
+        "Command+Shift+Space".into()
+    } else {
+        "Control+Alt+Space".into()
+    }
 }
 
 fn default_glass_mode() -> String {
@@ -138,6 +152,7 @@ impl Default for AppData {
             }],
             theme: "dark".into(),
             shortcut: default_shortcut(),
+            quickcopy_shortcut: default_quickcopy_shortcut(),
             sidebar_background: String::new(),
             main_background: String::new(),
             glass_mode: default_glass_mode(),
@@ -463,7 +478,7 @@ fn apply_recovery(
     outcome: RecoveryOutcome,
 ) -> Result<RecoveryResult, String> {
     let data = outcome.data;
-    configure_shortcut_after_restore(app, &data.shortcut);
+    configure_shortcuts_after_restore(app, &data);
     *state
         .data
         .lock()
@@ -588,7 +603,7 @@ async fn reset_library(app: AppHandle) -> Result<ResetResult, String> {
 
         let preserved_database = outcome.preserved_database.clone();
         let data = outcome.data;
-        configure_shortcut_after_restore(&app, &data.shortcut);
+        configure_shortcuts_after_restore(&app, &data);
         *state
             .data
             .lock()
@@ -1738,6 +1753,7 @@ async fn remove_retained_copy(app: AppHandle, token: String) -> Result<u64, Stri
 #[derive(Serialize)]
 pub struct Settings {
     pub shortcut: String,
+    pub quickcopy_shortcut: String,
     pub theme: String,
     pub sidebar_background: String,
     pub main_background: String,
@@ -1753,6 +1769,7 @@ pub struct Settings {
 fn snapshot_settings(data: &AppData) -> Settings {
     Settings {
         shortcut: data.shortcut.clone(),
+        quickcopy_shortcut: data.quickcopy_shortcut.clone(),
         theme: data.theme.clone(),
         sidebar_background: data.sidebar_background.clone(),
         main_background: data.main_background.clone(),
@@ -1775,12 +1792,27 @@ async fn get_settings(app: AppHandle) -> Result<Settings, String> {
 async fn set_shortcut(app: AppHandle, shortcut: String) -> Result<(), String> {
     library_worker(app.clone(), move |state| {
         let _change = state.begin_library_change()?;
-        let previous = state
-            .data
+        let (previous, saved_quickcopy) = {
+            let data = state
+                .data
+                .lock()
+                .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+            (data.shortcut.clone(), data.quickcopy_shortcut.clone())
+        };
+        let active_quickcopy = app
+            .state::<AppState>()
+            .runtime_status
             .lock()
-            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?
-            .shortcut
+            .map_err(|_| "Shortcut status is temporarily unavailable")?
+            .quickcopy_shortcut
             .clone();
+        if [Some(saved_quickcopy.as_str()), active_quickcopy.as_deref()]
+            .into_iter()
+            .flatten()
+            .any(|other| same_parsed_shortcut(&shortcut, other))
+        {
+            return Err("Quick copy already uses that shortcut. Choose a different one.".into());
+        }
         if let Err(error) = configure_shortcut(&app, &shortcut) {
             app.state::<AppState>()
                 .runtime_status
@@ -1827,7 +1859,7 @@ fn configure_shortcut_after_restore(app: &AppHandle, shortcut: &str) {
     }
 }
 
-struct NativeShortcutRegistrar<'a>(&'a AppHandle);
+struct NativeShortcutRegistrar<'a>(&'a AppHandle, &'static str);
 impl ShortcutRegistrar for NativeShortcutRegistrar<'_> {
     fn register(&mut self, shortcut: &str) -> Result<(), String> {
         use tauri_plugin_global_shortcut::GlobalShortcutExt;
@@ -1835,11 +1867,12 @@ impl ShortcutRegistrar for NativeShortcutRegistrar<'_> {
             .parse()
             .map_err(|error| format!("That shortcut is not valid: {error:?}"))?;
         let handle = self.0.clone();
+        let event_name = self.1;
         self.0
             .global_shortcut()
             .on_shortcut(parsed, move |_app, _shortcut, event| {
                 if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
-                    let _ = handle.emit("open-quicksave", ());
+                    let _ = handle.emit(event_name, ());
                 }
             })
             .map_err(|error| format!("The shortcut could not be registered: {error}"))
@@ -1885,7 +1918,7 @@ fn configure_shortcut(app: &AppHandle, shortcut: &str) -> Result<(), String> {
         status.shortcut_state = ShortcutState::Unavailable;
     }
     match operations::replace_registration(
-        &mut NativeShortcutRegistrar(app),
+        &mut NativeShortcutRegistrar(app, "open-quicksave"),
         previous.as_deref(),
         shortcut,
     ) {
@@ -1896,6 +1929,158 @@ fn configure_shortcut(app: &AppHandle, shortcut: &str) -> Result<(), String> {
         Err(error) => {
             if error.needs_restart {
                 status.shortcut_state = ShortcutState::NeedsAttention;
+            }
+            Err(error.message)
+        }
+    }
+}
+
+fn same_parsed_shortcut(a: &str, b: &str) -> bool {
+    operations::same_shortcut::<tauri_plugin_global_shortcut::Shortcut>(a, b)
+}
+
+#[tauri::command]
+async fn set_quickcopy_shortcut(app: AppHandle, shortcut: String) -> Result<(), String> {
+    let shortcut = shortcut.trim().to_string();
+    library_worker(app.clone(), move |state| {
+        let _change = state.begin_library_change()?;
+        let (previous, quicksave) = {
+            let data = state
+                .data
+                .lock()
+                .map_err(|_| "The prompt library is temporarily unavailable".to_string())?;
+            (data.quickcopy_shortcut.clone(), data.shortcut.clone())
+        };
+        if let Err(error) = configure_quickcopy_shortcut(&app, &shortcut, &quicksave) {
+            app.state::<AppState>()
+                .runtime_status
+                .lock()
+                .map_err(|_| "Shortcut status is temporarily unavailable")?
+                .reconcile_quickcopy(&previous);
+            return Err(error);
+        }
+
+        state
+            .data
+            .lock()
+            .map_err(|_| "The prompt library is temporarily unavailable".to_string())?
+            .quickcopy_shortcut = shortcut;
+        if let Err(error) = state.save() {
+            if let Err(restore_error) = configure_quickcopy_shortcut(&app, &previous, &quicksave) {
+                eprintln!("Could not restore the previous quick copy shortcut: {restore_error}");
+            }
+            app.state::<AppState>()
+                .runtime_status
+                .lock()
+                .map_err(|_| "Shortcut status is temporarily unavailable")?
+                .reconcile_quickcopy(&previous);
+            return Err(error);
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// Restore and reset replace both preferences at once. Quick copy is released
+/// first so a library that swaps the two shortcuts lets quick save win, then
+/// quick copy is applied against the quick save shortcut actually chosen.
+fn configure_shortcuts_after_restore(app: &AppHandle, data: &AppData) {
+    release_quickcopy_before_restore(app);
+    configure_shortcut_after_restore(app, &data.shortcut);
+    configure_quickcopy_after_restore(app, &data.quickcopy_shortcut, &data.shortcut);
+}
+
+fn release_quickcopy_before_restore(app: &AppHandle) {
+    if let Err(error) = configure_quickcopy_shortcut(app, "", "") {
+        eprintln!("Could not release the quick copy shortcut: {error}");
+    }
+}
+
+// Like quick save, a conflict must not fail a committed restore. Unlike quick
+// save there is no fallback: the default could take keys the user moved away
+// from, so quick copy stays off until the user picks a shortcut that works.
+fn configure_quickcopy_after_restore(app: &AppHandle, shortcut: &str, quicksave: &str) {
+    if let Err(error) = configure_quickcopy_shortcut(app, shortcut, quicksave) {
+        eprintln!("Could not activate the restored quick copy shortcut: {error}");
+        if let Err(error) = configure_quickcopy_shortcut(app, "", quicksave) {
+            eprintln!("Could not turn the quick copy shortcut off: {error}");
+        }
+    }
+    if let Ok(mut status) = app.state::<AppState>().runtime_status.lock() {
+        status.reconcile_quickcopy(shortcut);
+    }
+}
+
+fn configure_quickcopy_shortcut(
+    app: &AppHandle,
+    shortcut: &str,
+    saved_quicksave: &str,
+) -> Result<(), String> {
+    use tauri_plugin_global_shortcut::GlobalShortcutExt;
+    let turning_off = shortcut.trim().is_empty();
+    let parsed = if turning_off {
+        None
+    } else {
+        Some(
+            shortcut
+                .parse::<tauri_plugin_global_shortcut::Shortcut>()
+                .map_err(|error| format!("That shortcut is not valid: {error:?}"))?,
+        )
+    };
+    let state = app.state::<AppState>();
+    let mut status = state
+        .runtime_status
+        .lock()
+        .map_err(|_| "Shortcut status is temporarily unavailable")?;
+    if status.quickcopy_state == ShortcutState::NeedsAttention {
+        return Err(
+            "Restart the app before changing the quick copy shortcut again. Your library is safe"
+                .into(),
+        );
+    }
+    if !turning_off
+        && [Some(saved_quicksave), status.active_shortcut.as_deref()]
+            .into_iter()
+            .flatten()
+            .any(|quicksave| same_parsed_shortcut(shortcut, quicksave))
+    {
+        return Err("Quick save already uses that shortcut. Choose a different one.".into());
+    }
+    let previous = status
+        .quickcopy_shortcut
+        .clone()
+        .filter(|key| app.global_shortcut().is_registered(key.as_str()));
+    if let Some(parsed) = parsed {
+        if previous
+            .as_ref()
+            .and_then(|key| key.parse::<tauri_plugin_global_shortcut::Shortcut>().ok())
+            .is_some_and(|old| old == parsed)
+        {
+            status.quickcopy_activated(shortcut);
+            return Ok(());
+        }
+    }
+    if previous.is_none() {
+        status.quickcopy_shortcut = None;
+        status.quickcopy_state = ShortcutState::Unavailable;
+    }
+    match operations::set_quickcopy_registration(
+        &mut NativeShortcutRegistrar(app, "open-quickcopy"),
+        previous.as_deref(),
+        shortcut,
+    ) {
+        Ok(()) if turning_off => {
+            status.quickcopy_shortcut = None;
+            status.quickcopy_state = ShortcutState::Unavailable;
+            Ok(())
+        }
+        Ok(()) => {
+            status.quickcopy_activated(shortcut);
+            Ok(())
+        }
+        Err(error) => {
+            if error.needs_restart {
+                status.quickcopy_state = ShortcutState::NeedsAttention;
             }
             Err(error.message)
         }
@@ -2047,7 +2232,7 @@ async fn restore_library(
             .map_err(|error| state.replacement_error(error))?;
         *current_data = outcome.data;
 
-        configure_shortcut_after_restore(&app, &current_data.shortcut);
+        configure_shortcuts_after_restore(&app, &current_data);
 
         if recovering_startup {
             *state
@@ -2161,6 +2346,215 @@ fn open_quicksave_window(app: &AppHandle) {
     };
 
     let _ = builder.build();
+}
+
+const QUICKCOPY_SIZE: (f64, f64) = (420.0, 480.0);
+
+/// Set when the quick copy window gains focus after being shown. A blur only
+/// hides the window once this is set, so a focus change that lands while the
+/// window is still opening (the tray click itself, or the previous app losing
+/// focus) cannot hide it before the user has seen it.
+struct QuickCopyFocused(std::sync::atomic::AtomicBool);
+
+/// Windows reports a double click as up, double click, up. The time of the
+/// last double click lets the trailing up be ignored, so opening the main
+/// window does not also reopen quick copy on top of it.
+struct TrayDoubleClick(Mutex<Option<std::time::Instant>>);
+
+/// When quick copy last hid itself on blur. Clicking the tray icon blurs the
+/// window before the click arrives, so a click straight after that hide is
+/// the user closing it, not asking to reopen it.
+struct QuickCopyBlurHidden(Mutex<Option<std::time::Instant>>);
+
+const TOGGLE_WINDOW: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// A tray click closes an open quick copy window and opens a closed one.
+fn toggle_quickcopy_from_tray(app: &AppHandle, icon: quickcopy::Area) {
+    if let Some(window) = app.get_webview_window("quickcopy") {
+        if window.is_visible().unwrap_or(false) {
+            let _ = window.hide();
+            return;
+        }
+    }
+    let just_hidden = app
+        .try_state::<QuickCopyBlurHidden>()
+        .and_then(|state| state.0.lock().ok().and_then(|mut last| last.take()))
+        .is_some_and(|hidden| hidden.elapsed() < TOGGLE_WINDOW);
+    if !just_hidden {
+        open_quickcopy_window(app, Some(icon));
+    }
+}
+
+fn follows_tray_double_click(app: &AppHandle) -> bool {
+    app.try_state::<TrayDoubleClick>()
+        .and_then(|state| state.0.lock().ok().and_then(|mut last| last.take()))
+        .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(500))
+}
+
+#[tauri::command]
+fn close_quickcopy(app: AppHandle) {
+    if let Some(window) = app.get_webview_window("quickcopy") {
+        let _ = window.hide();
+    }
+}
+
+#[tauri::command]
+fn open_main_window(app: AppHandle) {
+    show_main_window(&app);
+    if let Some(window) = app.get_webview_window("quickcopy") {
+        let _ = window.hide();
+    }
+}
+
+fn show_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+fn reset_quickcopy_focus(app: &AppHandle) {
+    if let Some(focused) = app.try_state::<QuickCopyFocused>() {
+        focused.0.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+fn monitor_work_area(monitor: &tauri::Monitor) -> quickcopy::Area {
+    let area = monitor.work_area();
+    quickcopy::Area {
+        x: area.position.x,
+        y: area.position.y,
+        width: i32::try_from(area.size.width).unwrap_or(i32::MAX),
+        height: i32::try_from(area.size.height).unwrap_or(i32::MAX),
+    }
+}
+
+/// Place the window beside the tray icon when there is one, otherwise in the
+/// upper third of the monitor under the cursor.
+fn position_quickcopy(
+    app: &AppHandle,
+    window: &tauri::WebviewWindow,
+    icon: Option<quickcopy::Area>,
+) {
+    let point = match icon {
+        Some(icon) => Some((
+            f64::from(icon.x) + f64::from(icon.width) / 2.0,
+            f64::from(icon.y) + f64::from(icon.height) / 2.0,
+        )),
+        None => app
+            .cursor_position()
+            .ok()
+            .map(|cursor| (cursor.x, cursor.y)),
+    };
+    let monitor = point
+        .and_then(|(x, y)| app.monitor_from_point(x, y).ok().flatten())
+        .or_else(|| app.primary_monitor().ok().flatten());
+    let Some(monitor) = monitor else {
+        return;
+    };
+    let scale = monitor.scale_factor();
+    let size = (
+        (QUICKCOPY_SIZE.0 * scale).round() as i32,
+        (QUICKCOPY_SIZE.1 * scale).round() as i32,
+    );
+    let gap = (8.0 * scale).round() as i32;
+    let area = monitor_work_area(&monitor);
+    let (x, y) = match icon {
+        Some(icon) => quickcopy::anchor(icon, size, area, gap),
+        None => quickcopy::centred(size, area),
+    };
+    let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+}
+
+fn open_quickcopy_window(app: &AppHandle, icon: Option<quickcopy::Area>) {
+    if let Some(window) = app.get_webview_window("quickcopy") {
+        position_quickcopy(app, &window, icon);
+        reset_quickcopy_focus(app);
+        let _ = window.show();
+        let _ = window.set_focus();
+        let _ = app.emit_to("quickcopy", "quickcopy-opened", ());
+        return;
+    }
+
+    let webview_data_directory = app
+        .try_state::<WebviewDataDirectory>()
+        .and_then(|directory| directory.0.clone());
+    let build_quickcopy = || {
+        let builder =
+            WebviewWindowBuilder::new(app, "quickcopy", WebviewUrl::App("quickcopy.html".into()))
+                .title("Quick Copy")
+                .inner_size(QUICKCOPY_SIZE.0, QUICKCOPY_SIZE.1)
+                .resizable(false)
+                .decorations(false)
+                .skip_taskbar(true)
+                .always_on_top(true)
+                .visible(false);
+        match &webview_data_directory {
+            Some(directory) => builder.data_directory(directory.clone()),
+            None => builder,
+        }
+    };
+
+    let builder = if let Some(icon) = app.default_window_icon().cloned() {
+        match build_quickcopy().icon(icon) {
+            Ok(builder) => builder,
+            Err(_) => build_quickcopy(),
+        }
+    } else {
+        build_quickcopy()
+    };
+
+    let Ok(window) = builder.build() else {
+        return;
+    };
+    let handle = app.clone();
+    let hide_target = window.clone();
+    window.on_window_event(move |event| {
+        if let tauri::WindowEvent::Focused(focused) = event {
+            let Some(state) = handle.try_state::<QuickCopyFocused>() else {
+                return;
+            };
+            if *focused {
+                state.0.store(true, std::sync::atomic::Ordering::SeqCst);
+            } else if state.0.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                // Hide rather than close so the next open is instant.
+                let _ = hide_target.hide();
+                if let Some(hidden) = handle.try_state::<QuickCopyBlurHidden>() {
+                    if let Ok(mut last) = hidden.0.lock() {
+                        *last = Some(std::time::Instant::now());
+                    }
+                }
+            }
+        }
+    });
+    position_quickcopy(app, &window, icon);
+    reset_quickcopy_focus(app);
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
+fn tray_icon_area(
+    app: &AppHandle,
+    rect: &tauri::Rect,
+    position: &tauri::PhysicalPosition<f64>,
+) -> quickcopy::Area {
+    // The tray reports a physical rect on macOS and Windows; the scale only
+    // matters if a platform ever hands back logical units.
+    let scale = app
+        .monitor_from_point(position.x, position.y)
+        .ok()
+        .flatten()
+        .map(|monitor| monitor.scale_factor())
+        .unwrap_or(1.0);
+    let origin = rect.position.to_physical::<i32>(scale);
+    let size = rect.size.to_physical::<i32>(scale);
+    quickcopy::Area {
+        x: origin.x,
+        y: origin.y,
+        width: size.width,
+        height: size.height,
+    }
 }
 
 // ─── Organisation Commands ──────────────────────────────────────
@@ -2380,6 +2774,7 @@ pub fn run() {
             }
 
             let shortcut_str = data.shortcut.clone();
+            let quickcopy_str = data.quickcopy_shortcut.clone();
             let library_ready = startup_problem.is_none();
 
             app.manage(AppState {
@@ -2401,6 +2796,9 @@ pub fn run() {
             // in the per-user folder.
             let webview_data_directory = portable_dir.as_ref().map(|dir| dir.join("webview"));
             app.manage(WebviewDataDirectory(webview_data_directory.clone()));
+            app.manage(QuickCopyFocused(std::sync::atomic::AtomicBool::new(false)));
+            app.manage(TrayDoubleClick(Mutex::new(None)));
+            app.manage(QuickCopyBlurHidden(Mutex::new(None)));
             let main_window_config = app
                 .config()
                 .app
@@ -2420,51 +2818,73 @@ pub fn run() {
             }
 
             // ─── System Tray ───
-            let show_item = MenuItem::with_id(app, "show", "Show Window", true, None::<&str>)?;
+            let show_item =
+                MenuItem::with_id(app, "show", "Open Prompt Library", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
 
+            // Left click opens quick copy; the menu stays on right click.
             let _tray = TrayIconBuilder::new()
                 .icon(app.default_window_icon().unwrap().clone())
                 .menu(&menu)
+                .show_menu_on_left_click(false)
                 .tooltip("Prompt Library Desktop")
                 .on_menu_event(|app, event| match event.id.as_ref() {
-                    "show" => {
-                        if let Some(window) = app.get_webview_window("main") {
-                            let _ = window.show();
-                            let _ = window.set_focus();
-                        }
-                    }
+                    "show" => show_main_window(app),
                     "quit" => {
                         app.exit(0);
                     }
                     _ => {}
                 })
-                .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click {
+                .on_tray_icon_event(|tray, event| match event {
+                    TrayIconEvent::Click {
                         button: MouseButton::Left,
                         button_state: MouseButtonState::Up,
+                        rect,
+                        position,
                         ..
-                    } = event
-                    {
+                    } => {
                         let app = tray.app_handle();
-                        if let Some(window) = app.get_webview_window("main") {
-                            let _ = window.show();
-                            let _ = window.set_focus();
+                        if follows_tray_double_click(app) {
+                            return;
+                        }
+                        let icon = tray_icon_area(app, &rect, &position);
+                        toggle_quickcopy_from_tray(app, icon);
+                    }
+                    // Windows only: keeps the old double-click habit working.
+                    TrayIconEvent::DoubleClick {
+                        button: MouseButton::Left,
+                        ..
+                    } => {
+                        let app = tray.app_handle();
+                        if let Some(state) = app.try_state::<TrayDoubleClick>() {
+                            if let Ok(mut last) = state.0.lock() {
+                                *last = Some(std::time::Instant::now());
+                            }
+                        }
+                        show_main_window(app);
+                        if let Some(window) = app.get_webview_window("quickcopy") {
+                            let _ = window.hide();
                         }
                     }
+                    _ => {}
                 })
                 .build(app)?;
 
             // Activate preferences consistently and expose fallback/unavailable state.
             if library_ready {
                 configure_shortcut_after_restore(app.handle(), &shortcut_str);
+                configure_quickcopy_after_restore(app.handle(), &quickcopy_str, &shortcut_str);
             }
 
             // Listen for the quicksave event on the main thread
             let app_handle2 = app.handle().clone();
             app.listen("open-quicksave", move |_event| {
                 open_quicksave_window(&app_handle2);
+            });
+            let app_handle3 = app.handle().clone();
+            app.listen("open-quickcopy", move |_event| {
+                open_quickcopy_window(&app_handle3, None);
             });
 
             // Autostart is never enabled without the user's explicit choice.
@@ -2515,6 +2935,7 @@ pub fn run() {
             set_theme,
             get_settings,
             set_shortcut,
+            set_quickcopy_shortcut,
             set_appearance_settings,
             backup_library,
             choose_backup_for_restore,
@@ -2523,6 +2944,8 @@ pub fn run() {
             add_starter_prompts,
             reset_library,
             close_quicksave,
+            close_quickcopy,
+            open_main_window,
             window_minimize,
             window_maximize,
             window_close,

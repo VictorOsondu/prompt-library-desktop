@@ -6902,6 +6902,9 @@ Final Settings + Shell Stability
 }
 
 .prompt-optional-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   padding: 2px 0 0;
 }
 
@@ -7629,4 +7632,64 @@ body.window-maximized {
 }
 .image-preview-item:focus-within .image-preview-remove {
   opacity: 1;
+}
+
+/* Quick copy shortcut row: Turn Off sits beside Record New Shortcut. */
+.shortcut-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.shortcut-actions > [hidden] {
+  display: none !important;
+}
+
+/* Tags are added one at a time and shown as removable chips above the box. */
+.tag-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tag-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tag-chips[hidden] {
+  display: none;
+}
+
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tag-chip-remove {
+  border: 0;
+  padding: 0 2px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+.tag-chip-remove:hover,
+.tag-chip-remove:focus-visible {
+  opacity: 1;
+}
+
+/* The header and the prompt grid both sit at z-index 1, so the grid, coming
+   later, painted over the sort menu. Lift the header above it. */
+.main-header {
+  z-index: 3;
 }

@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Quick Copy</title>
+    <link rel="stylesheet" href="fonts/inter.css">
+    <link rel="stylesheet" href="quickcopy.css">
+</head>
+
+<body>
+    <div class="qc-backdrop">
+        <header class="qc-header" data-tauri-drag-region>
+            <div class="qc-brand" data-tauri-drag-region>
+                <img class="qc-logo" src="logo-mark.svg" alt="" aria-hidden="true">
+                <span class="qc-brand-title" aria-hidden="true" data-tauri-drag-region>Quick copy</span>
+            </div>
+            <button type="button" class="qc-link" id="qcOpenFull">Open Prompt Library</button>
+        </header>
+
+        <main class="qc" aria-labelledby="qcTitle">
+            <h1 id="qcTitle" class="visually-hidden">Quick copy</h1>
+            <label class="visually-hidden" for="qcSearch">Search prompts</label>
+            <input id="qcSearch" type="search" placeholder="Search prompts" autocomplete="off" spellcheck="false"
+                role="combobox" aria-controls="qcList" aria-expanded="true" aria-autocomplete="list">
+            <ul id="qcList" role="listbox" aria-label="Prompts"></ul>
+            <form id="qcFill" hidden aria-labelledby="qcFillTitle">
+                <h2 id="qcFillTitle"></h2>
+                <p class="qc-fill-intro">Fill in the blanks, then copy.</p>
+                <div id="qcFields"></div>
+                <div class="qc-actions">
+                    <span class="qc-badge" id="qcFillBadge" hidden>Copied</span>
+                    <button type="button" id="qcBack" class="qc-btn">Back</button>
+                    <button type="submit" class="qc-btn qc-btn-primary">Copy</button>
+                </div>
+            </form>
+            <section id="qcBlocked" hidden aria-labelledby="qcBlockedText">
+                <p id="qcBlockedText"></p>
+                <button type="button" id="qcOpenMain" class="qc-btn qc-btn-primary">Open Prompt Library</button>
+            </section>
+            <p id="qcEmpty" hidden></p>
+            <p id="qcError" class="qc-error" hidden></p>
+            <p id="qcStatus" role="status" aria-live="polite" class="visually-hidden"></p>
+            <footer class="qc-hint" id="qcHint">↑↓ to choose · Enter to copy · Esc to close</footer>
+        </main>
+    </div>
+
+    <script src="quickcopy-model.js" defer></script>
+    <script src="templates.js" defer></script>
+    <script src="quickcopy.js" defer></script>
+</body>
+
+</html>

@@ -1814,6 +1814,7 @@ impl LibraryStorage {
         let settings = [
             ("theme", data.theme.clone()),
             ("shortcut", data.shortcut.clone()),
+            ("quickcopy_shortcut", data.quickcopy_shortcut.clone()),
             ("sidebar_background", data.sidebar_background.clone()),
             ("main_background", data.main_background.clone()),
             ("glass_mode", data.glass_mode.clone()),
@@ -1944,6 +1945,7 @@ impl LibraryStorage {
             match key.as_str() {
                 "theme" => data.theme = value,
                 "shortcut" => data.shortcut = value,
+                "quickcopy_shortcut" => data.quickcopy_shortcut = value,
                 "sidebar_background" => data.sidebar_background = value,
                 "main_background" => data.main_background = value,
                 "glass_mode" => data.glass_mode = value,
@@ -2574,6 +2576,101 @@ mod tests {
         assert_eq!(loaded.folders, data.folders);
 
         fs::remove_dir_all(directory).expect("remove test directory");
+    }
+
+    #[test]
+    fn quickcopy_shortcut_round_trips() {
+        let directory = temporary_directory("quickcopy-round-trip");
+        let (storage, mut data) = LibraryStorage::load_or_initialize(&directory).unwrap();
+        data.quickcopy_shortcut = "Alt+Q".into();
+        storage.save(&data).unwrap();
+        let (_, loaded) = LibraryStorage::load_or_initialize(&directory).unwrap();
+        assert_eq!(loaded.quickcopy_shortcut, "Alt+Q");
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn library_without_quickcopy_row_gets_default() {
+        let directory = temporary_directory("quickcopy-missing-row");
+        let (storage, mut data) = LibraryStorage::load_or_initialize(&directory).unwrap();
+        data.quickcopy_shortcut = "Alt+Q".into();
+        storage.save(&data).unwrap();
+        Connection::open(&storage.database_path)
+            .unwrap()
+            .execute("DELETE FROM settings WHERE key = 'quickcopy_shortcut'", [])
+            .unwrap();
+        let (_, loaded) = LibraryStorage::load_or_initialize(&directory).unwrap();
+        assert_eq!(
+            loaded.quickcopy_shortcut,
+            crate::default_quickcopy_shortcut()
+        );
+        assert_eq!(loaded.shortcut, data.shortcut);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn disabled_quickcopy_shortcut_round_trips() {
+        let directory = temporary_directory("quickcopy-disabled");
+        let (storage, mut data) = LibraryStorage::load_or_initialize(&directory).unwrap();
+        data.quickcopy_shortcut = String::new();
+        storage.save(&data).unwrap();
+        let (_, loaded) = LibraryStorage::load_or_initialize(&directory).unwrap();
+        assert_eq!(loaded.quickcopy_shortcut, "");
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn legacy_json_without_quickcopy_key_gets_default() {
+        let mut legacy = serde_json::to_value(AppData::default()).unwrap();
+        legacy.as_object_mut().unwrap().remove("quickcopy_shortcut");
+        let data: AppData = serde_json::from_value(legacy).unwrap();
+        assert_eq!(data.quickcopy_shortcut, crate::default_quickcopy_shortcut());
+    }
+
+    #[test]
+    fn portable_restore_keeps_or_defaults_the_quickcopy_shortcut() {
+        let directory = temporary_directory("portable-quickcopy");
+        let image_dir = directory.join("images");
+        fs::create_dir_all(&image_dir).unwrap();
+        let (storage, current) = LibraryStorage::load_or_initialize(&directory).unwrap();
+        for (stored, expected) in [
+            (None, crate::default_quickcopy_shortcut().as_str()),
+            (Some("Alt+Q"), "Alt+Q"),
+            (Some(""), ""),
+        ] {
+            let mut envelope = serde_json::to_value(BackupEnvelope {
+                format: BACKUP_FORMAT,
+                version: BACKUP_VERSION,
+                created_at: crate::now_iso(),
+                data: &AppData::default(),
+            })
+            .unwrap();
+            let fields = envelope["data"].as_object_mut().unwrap();
+            match stored {
+                Some(value) => {
+                    fields.insert("quickcopy_shortcut".into(), value.into());
+                }
+                None => {
+                    fields.remove("quickcopy_shortcut");
+                }
+            }
+            let archive_path = directory.join(format!("quickcopy-{}.zip", expected.len()));
+            let mut archive = ZipWriter::new(File::create(&archive_path).unwrap());
+            archive
+                .start_file(PORTABLE_LIBRARY_ENTRY, SimpleFileOptions::default())
+                .unwrap();
+            archive
+                .write_all(&serde_json::to_vec(&envelope).unwrap())
+                .unwrap();
+            archive.finish().unwrap();
+
+            let restored = storage
+                .restore_portable(&archive_path, &current, &image_dir, false, false)
+                .unwrap();
+            assert_eq!(restored.data.quickcopy_shortcut, expected);
+            assert_eq!(storage.reload().unwrap().quickcopy_shortcut, expected);
+        }
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

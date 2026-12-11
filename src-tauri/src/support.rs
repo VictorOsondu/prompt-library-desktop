@@ -185,8 +185,10 @@ mod tests {
         });
         data.main_background = "CANARY_BACKGROUND.png".into();
         data.shortcut = "CANARY_KEY".into();
+        data.quickcopy_shortcut = "CANARY_SAVED_QUICKCOPY_KEY".into();
         let runtime = RuntimeStatus {
             active_shortcut: Some("CANARY_ACTIVE_KEY".into()),
+            quickcopy_shortcut: Some("CANARY_QUICKCOPY_KEY".into()),
             ..RuntimeStatus::default()
         };
         let encoded =

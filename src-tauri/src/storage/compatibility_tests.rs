@@ -34,6 +34,8 @@ fn bundled_sqlite_is_patched_and_reads_and_writes_an_independent_older_database(
     assert_eq!(prompt.updated_at, "2026-11-09T13:00:00Z");
     assert_eq!(data.theme, "light");
     assert_eq!(data.shortcut, "Ctrl+Shift+P");
+    // Written before quick copy existed: the missing row means the default.
+    assert_eq!(data.quickcopy_shortcut, crate::default_quickcopy_shortcut());
     assert_eq!(data.surface_opacity, 0.42);
     data.folders[0].prompts[0].name = "Saved using patched engine".into();
     storage.save(&data).unwrap();
@@ -100,6 +102,10 @@ fn independent_format_one_zip_restores_and_truncated_input_preserves_the_library
     );
     assert_eq!(restored.data.folders[0].prompts[0].images, ["legacy.png"]);
     assert_eq!(restored.data.theme, "light");
+    assert_eq!(
+        restored.data.quickcopy_shortcut,
+        crate::default_quickcopy_shortcut()
+    );
     let before_database = fs::read(&storage.database_path).unwrap();
     let before_image = fs::read(images.join("legacy.png")).unwrap();
     let truncated = directory.join("truncated.zip");

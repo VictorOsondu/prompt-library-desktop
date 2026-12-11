@@ -8,6 +8,19 @@
         }
     }
 
+    function quickCopyShortcutMessage(status, preference) {
+        const off = !String(preference || '').trim();
+        switch (status.quickcopy_state) {
+            case 'active': return { warning: false, text: `Quick Copy is available with ${status.quickcopy_shortcut || 'your saved shortcut'}.` };
+            case 'fallback': return { warning: true, text: `Your saved shortcut could not be activated. Quick Copy currently uses ${status.quickcopy_shortcut || 'another shortcut'}. Choose a different shortcut or restart after closing any conflicting app.` };
+            case 'needs_attention': return { warning: true, text: 'Shortcut registration could not be confirmed. Restart the app before changing it again. Your library is safe; you can still copy prompts in the main window.' };
+            case 'unavailable':
+                if (off) return { warning: false, text: 'Off' };
+                return { warning: true, text: 'This shortcut is already in use, by another app or by Quick Save. Choose a different one.' };
+            default: return { warning: true, text: 'Quick Copy shortcut status is unknown. Restart the app if it does not respond. You can still copy prompts in the main window.' };
+        }
+    }
+
     function healthMessage(health, sizeLabel) {
         const missing = health.missing_attachment_count || 0;
         const unusable = health.unusable_attachment_count || 0;
@@ -18,7 +31,7 @@
         if (health.backup_warning) parts.push('An automatic backup needs attention. Try Back Up Library and keep a copy in another safe location.');
         return { warning, text: parts.join(' ') };
     }
-    const api = { shortcutMessage, healthMessage };
+    const api = { shortcutMessage, quickCopyShortcutMessage, healthMessage };
     root.PromptLibraryOperations = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -72,6 +72,9 @@ can read it. See [SECURITY.md](SECURITY.md) for the full threat model.
 - One-click copy to clipboard
 - Guided fill-in fields for reusable `{{variables}}`
 - Global quick-save shortcut (`Ctrl+Shift+S`)
+- Quick copy: click the menu bar or system tray icon, or press `Cmd+Shift+Space`
+  (macOS) / `Ctrl+Alt+Space` (Windows), to search and copy a prompt without
+  opening the main window. Change or turn off the shortcut in Settings.
 - Search across names, text, and tags
 - Sort by name, date, or last edited
 - Keyboard shortcuts: `Ctrl+N` new prompt, `Ctrl+F` search, `Ctrl+B` sidebar
@@ -326,10 +329,14 @@ prompt-library-desktop/
 │   ├── escape.js          # HTML escaping, tested
 │   ├── onboarding.js      # First-run and editor copy, tested
 │   ├── templates.js       # {{variable}} parsing and filling, tested
+│   ├── tags.js            # Adds typed tags to a prompt, tested
 │   ├── operations.js      # Local operational status copy, tested
 │   ├── recovery.js        # Retained-copy guidance and summaries, tested
 │   ├── quicksave.html
 │   ├── quicksave.js
+│   ├── quickcopy.html     # Tray/shortcut search-and-copy window
+│   ├── quickcopy.js
+│   ├── quickcopy-model.js # Prompt ranking and filtering, tested
 │   └── fonts/             # Inter, bundled locally so the app stays offline
 ├── src-tauri/             # Rust backend
 │   ├── src/lib.rs         # App state, commands, windows, and tray
@@ -340,6 +347,7 @@ prompt-library-desktop/
 │   ├── src/attachments.rs # Image validation and safe local storage
 │   ├── src/starter.rs     # Optional starter prompts, original to this project
 │   ├── src/portable.rs    # Windows portable mode: data folder beside the program
+│   ├── src/quickcopy.rs   # Quick copy window placement beside the tray icon
 │   ├── src/main.rs        # Entry point
 │   ├── tauri.conf.json    # App config
 │   ├── capabilities/      # Permission definitions
